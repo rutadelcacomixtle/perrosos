@@ -22,6 +22,11 @@ const STUDIO_HASH = "#insignias";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  // `user` en null es ambiguo: significa "no hay sesion" y tambien "todavia no
+  // se". Sin esta bandera el primer render pinta AuthScreen y lo cambia un tick
+  // despues, cuando getSession resuelve; se ve como un parpadeo del login al
+  // abrir la app.
+  const [authReady, setAuthReady] = useState(false);
   const [events, setEvents] = useState<EventWithAttendees[]>([]);
   const [modalDate, setModalDate] = useState<string | null>(null);
   const [showProfile, setShowProfile] = useState(false);
@@ -91,12 +96,14 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
+      setAuthReady(true);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
+      setAuthReady(true);
     });
 
     return () => subscription.unsubscribe();
@@ -266,6 +273,24 @@ export default function App() {
           setHash("");
         }}
       />
+    );
+  }
+
+  // Continua el splash del sistema (mismo fondo, mismo logo) mientras Supabase
+  // dice si hay sesion. Si el token esta vencido esto dura lo que tarde el
+  // refresh por red, asi que no puede quedar en blanco.
+  if (!authReady) {
+    return (
+      <div
+        className="min-h-screen flex items-center justify-center"
+        style={{ background: "#0e0f11" }}
+      >
+        <img
+          src="/perrosos-logo.svg"
+          alt=""
+          className="h-24 w-24 animate-pulse"
+        />
+      </div>
     );
   }
 
