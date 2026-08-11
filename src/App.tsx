@@ -146,6 +146,11 @@ export default function App() {
 
     const merged: EventWithAttendees[] = eventos.map((e) => ({
       ...e,
+      // Las filas creadas antes de add-routes.sql, y los payloads de realtime
+      // que llegan sin la columna, traen `routes` undefined. Se normaliza aqui,
+      // que es por donde entran todos los eventos, para que ningun componente
+      // tenga que defenderse por su cuenta.
+      routes: e.routes ?? [],
       attendees: (attendeesByEvent[e.id] ?? []).map((a) => ({
         event_id: a.event_id,
         user_id: a.user_id,
@@ -165,7 +170,8 @@ export default function App() {
   // Alta y edicion aplican el cambio de inmediato en vez de esperar el evento de
   // realtime; si el canal se cae, el usuario igual ve lo que acaba de guardar.
   // El id se deduplica porque realtime tambien va a mandar la misma fila.
-  const upsertEvent = useCallback((incoming: Event) => {
+  const upsertEvent = useCallback((raw: Event) => {
+    const incoming: Event = { ...raw, routes: raw.routes ?? [] };
     setEvents((prev) => {
       const existing = prev.find((e) => e.id === incoming.id);
       const next = existing
@@ -185,10 +191,11 @@ export default function App() {
           if (payload.eventType === "INSERT") {
             upsertEvent(payload.new as Event);
           } else if (payload.eventType === "UPDATE") {
+            const next = payload.new as Event;
             setEvents((prev) =>
               prev.map((ev) =>
-                ev.id === payload.new.id
-                  ? { ...ev, ...(payload.new as Event) }
+                ev.id === next.id
+                  ? { ...ev, ...next, routes: next.routes ?? [] }
                   : ev
               )
             );

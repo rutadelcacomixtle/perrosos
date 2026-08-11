@@ -34,7 +34,7 @@ export interface GpxSummary {
   distanceKm: number;
   /** Desnivel positivo acumulado en metros, entero. `null` si el GPX no trae elevacion. */
   elevationGain: number | null;
-  /** Ruta remuestreada, lista para guardar en `eventos.gpx_track`. */
+  /** Traza remuestreada, lista para guardar en `EventRoute.track`. */
   track: GpxTrack;
   /** Puntos que traia el archivo original, para avisar si venia casi vacio. */
   pointCount: number;

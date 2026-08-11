@@ -10,7 +10,7 @@
 // panel se mide primero y el marco de la imagen se queda con el espacio que
 // sobra, para que los dos formatos se adapten solos y el texto nunca se salga.
 
-import type { EventWithAttendees, GpxTrack } from "../types";
+import type { EventWithAttendees, EventRoute, GpxTrack } from "../types";
 import { formatLongDate, formatTime12 } from "./format";
 import { hasElevation } from "./gpx";
 
@@ -220,6 +220,18 @@ function profileFromTrack(track: GpxTrack): Array<[number, number]> | null {
   });
 }
 
+// Con varias rutas se dibuja el perfil de la mas larga: es la que define el
+// caracter del evento y la que la gente quiere ver antes de decidir.
+function longestTrack(routes: EventRoute[]): GpxTrack | null {
+  let best: EventRoute | null = null;
+  for (const route of routes) {
+    if (route.track.length > 1 && (!best || route.distance_km > best.distance_km)) {
+      best = route;
+    }
+  }
+  return best?.track ?? null;
+}
+
 // Grafico de perfil de elevacion, para rodadas sin imagen. Con GPX es el perfil
 // real de la ruta; sin el, el trazo decorativo de siempre.
 function drawElevationProfile(
@@ -378,7 +390,7 @@ export async function renderPoster(
     ctx.drawImage(photo, frameX, frameY, frameW, frameH);
     ctx.restore();
   } else {
-    drawElevationProfile(ctx, frameX, frameY, frameW, frameH, accent, event.gpx_track);
+    drawElevationProfile(ctx, frameX, frameY, frameW, frameH, accent, longestTrack(event.routes));
   }
 
   ctx.strokeStyle = photo ? BORDER_STRONG : BORDER;

@@ -85,8 +85,11 @@ export async function uploadEventImage(
 const MAX_GPX_SIZE = 10 * 1024 * 1024;
 
 // Sin comprimir ni tocar: el archivo tiene que llegar intacto al ciclocomputador
-// de quien lo descargue. Lo que se dibuja en la app sale de `gpx_track`, que se
-// calcula aparte en lib/gpx.ts.
+// de quien lo descargue. Lo que se dibuja en la app sale de `EventRoute.track`,
+// que se calcula aparte en lib/gpx.ts.
+//
+// El nombre lleva un sufijo aleatorio y no el indice de la ruta: con el indice,
+// borrar la ruta corta y subir otra reescribiria el archivo de la larga.
 export async function uploadEventGpx(
   file: File,
   eventId: string
@@ -95,18 +98,18 @@ export async function uploadEventGpx(
     return { error: "El archivo GPX es demasiado pesado (mas de 10 MB)." };
   }
 
-  const { error } = await supabase.storage
-    .from(BUCKET)
-    .upload(`${eventId}.gpx`, file, {
-      upsert: true,
-      contentType: "application/gpx+xml",
-    });
+  const path = `${eventId}-${crypto.randomUUID().slice(0, 8)}.gpx`;
+
+  const { error } = await supabase.storage.from(BUCKET).upload(path, file, {
+    upsert: true,
+    contentType: "application/gpx+xml",
+  });
 
   if (error) {
     return { error: `No se pudo subir la ruta: ${error.message}` };
   }
 
-  const { data } = supabase.storage.from(BUCKET).getPublicUrl(`${eventId}.gpx`);
+  const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
   return { url: data.publicUrl };
 }
 
@@ -114,7 +117,13 @@ export async function uploadEventGpx(
 // de otro origen, y Storage lo es: sin esto el .gpx se abre como XML en una
 // pestana nueva en vez de descargarse. `?download=` hace que Storage mande el
 // Content-Disposition: attachment.
-export function gpxDownloadUrl(gpxUrl: string, title: string): string {
-  const name = title.trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-") || "ruta";
+export function gpxDownloadUrl(
+  gpxUrl: string,
+  title: string,
+  routeName?: string
+): string {
+  const slug = (s: string) => s.trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
+  const parts = [slug(title), routeName ? slug(routeName) : ""].filter(Boolean);
+  const name = parts.join("-") || "ruta";
   return `${gpxUrl}?download=${encodeURIComponent(`${name}.gpx`)}`;
 }

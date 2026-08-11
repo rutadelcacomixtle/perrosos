@@ -12,21 +12,22 @@ import {
   Save,
   Check,
   Share2,
-  Route,
   Download,
 } from "lucide-react";
 import { SharePoster } from "./SharePoster";
 import { supabase } from "../lib/supabase";
 import { uploadEventImage, uploadEventGpx, gpxDownloadUrl } from "../lib/upload";
-import { parseGpxFile } from "../lib/gpx";
+import { routeDash } from "../lib/routeStyle";
+import { RouteFields, type DraftRoute } from "./RouteFields";
 import { formatLongDate, formatTime12 } from "../lib/format";
 import { MapPicker } from "./MapPicker";
 import { RouteMap } from "./RouteMap";
 import { TipoBadge } from "./EventCard";
-import type { EventWithAttendees, Event, GpxTrack } from "../types";
+import type { EventWithAttendees, Event, EventRoute } from "../types";
 import type { User } from "@supabase/supabase-js";
 
 const DIFICULTADES = ["Facil", "Moderada", "Dificil"] as const;
+const MAX_ROUTES_COMUNIDAD = 4;
 
 interface EventDetailProps {
   event: EventWithAttendees;
@@ -48,9 +49,7 @@ export function EventDetail({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [gpxError, setGpxError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const gpxRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState(event.title);
   const [type, setType] = useState(event.type);
@@ -64,11 +63,9 @@ export function EventDetail({
   const [sourceUrl, setSourceUrl] = useState(event.source_url || "");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageUrl, setImageUrl] = useState(event.image_url);
-  const [gpxFile, setGpxFile] = useState<File | null>(null);
-  const [gpxName, setGpxName] = useState<string | null>(
-    event.gpx_url ? "Ruta cargada" : null
+  const [routes, setRoutes] = useState<DraftRoute[]>(
+    () => event.routes.map((r) => ({ ...r, file: null }))
   );
-  const [gpxTrack, setGpxTrack] = useState<GpxTrack | null>(event.gpx_track);
   const [localAttendees, setLocalAttendees] = useState(event.attendees);
 
   const accent = event.type === "equipo" ? "#80C6FF" : "#F3443F";
@@ -115,22 +112,19 @@ export function EventDetail({
     setImageFile(file);
   }
 
-  async function handleGpx(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setGpxError(null);
+  const maxRoutes = type === "equipo" ? 1 : MAX_ROUTES_COMUNIDAD;
+  // Cambiar el tipo a "equipo" durante la edicion recorta a una ruta.
+  const editRoutes = routes.slice(0, maxRoutes);
 
-    const result = await parseGpxFile(file);
-    if ("error" in result) {
-      setGpxError(result.error);
-      return;
-    }
-
-    setGpxFile(file);
-    setGpxName(file.name);
-    setGpxTrack(result.track);
-    setDistance(String(result.distanceKm));
-    if (result.elevationGain != null) setElevation(String(result.elevationGain));
+  // Igual que en el alta: en equipo la distancia y el desnivel viven en el
+  // evento, en comunidad los lleva cada ruta.
+  function handleRoutesChange(next: DraftRoute[]) {
+    setRoutes(next);
+    if (type !== "equipo") return;
+    const first = next[0];
+    if (!first) return;
+    setDistance(String(first.distance_km));
+    if (first.elevation_m != null) setElevation(String(first.elevation_m));
   }
 
   async function handleSave() {
@@ -151,8 +145,9 @@ export function EventDetail({
       difficulty: type === "equipo" ? difficulty : null,
     };
 
-    // Solo si se eligio un GPX nuevo: si no, se deja la traza que ya estaba.
-    if (gpxFile) updates.gpx_track = gpxTrack;
+    // Se mandan siempre: quitar una ruta tambien es un cambio, y solo se sabe
+    // comparando la lista completa. Las que ya estaban conservan su url.
+    updates.routes = editRoutes.map(({ file: _file, ...route }) => route);
 
     const { data: updated, error: updateError } = await supabase
       .from("eventos")
@@ -191,19 +186,41 @@ export function EventDetail({
       saved = { ...saved, image_url: result.url };
     }
 
-    if (gpxFile) {
-      const result = await uploadEventGpx(gpxFile, event.id);
-      if ("error" in result) {
-        setError(`${result.error} El resto de los cambios si se guardaron.`);
+    if (editRoutes.some((r) => r.file)) {
+      const uploaded: EventRoute[] = [];
+      const failed: string[] = [];
+
+      for (const { file, ...route } of editRoutes) {
+        if (!file) {
+          uploaded.push(route);
+          continue;
+        }
+        const result = await uploadEventGpx(file, event.id);
+        if ("error" in result) {
+          // Se sigue con las demas: la traza ya quedo guardada, asi que la ruta
+          // se ve en el mapa aunque falte el archivo para descargar.
+          failed.push(route.name);
+          uploaded.push(route);
+          continue;
+        }
+        uploaded.push({ ...route, url: result.url });
+      }
+
+      await supabase
+        .from("eventos")
+        .update({ routes: uploaded })
+        .eq("id", event.id);
+      saved = { ...saved, routes: uploaded };
+      setRoutes(uploaded.map((r) => ({ ...r, file: null })));
+
+      if (failed.length > 0) {
+        setError(
+          `No se pudo subir el archivo de ${failed.join(", ")}. El resto de los cambios si se guardaron.`
+        );
         setSaving(false);
         onSaved(saved);
         return;
       }
-      await supabase
-        .from("eventos")
-        .update({ gpx_url: result.url })
-        .eq("id", event.id);
-      saved = { ...saved, gpx_url: result.url };
     }
 
     setSaving(false);
@@ -484,41 +501,11 @@ export function EventDetail({
               className="hidden"
             />
 
-            <div>
-              <button
-                onClick={() => gpxRef.current?.click()}
-                style={{
-                  background: "#1D1F23",
-                  border: `1px dashed ${gpxTrack ? "#80C6FF" : "#454B52"}`,
-                }}
-                className="rounded-md px-3 py-3 text-sm flex items-center justify-center gap-2 cursor-pointer w-full"
-              >
-                <Route size={16} color={gpxTrack ? "#80C6FF" : "#9BA3AC"} />
-                <span
-                  className="truncate"
-                  style={{ color: gpxTrack ? "#80C6FF" : "#9BA3AC" }}
-                >
-                  {gpxName ?? "Subir ruta (.gpx)"}
-                </span>
-              </button>
-              {gpxError ? (
-                <p className="text-xs mt-1.5" style={{ color: "#ff6b6b" }}>
-                  {gpxError}
-                </p>
-              ) : (
-                gpxFile && (
-                  <p className="text-xs mt-1.5" style={{ color: "#6B747C" }}>
-                    Distancia y desnivel se llenaron desde la ruta.
-                  </p>
-                )
-              )}
-            </div>
-            <input
-              ref={gpxRef}
-              type="file"
-              accept=".gpx,application/gpx+xml"
-              onChange={handleGpx}
-              className="hidden"
+            <RouteFields
+              routes={editRoutes}
+              max={maxRoutes}
+              accent={type === "equipo" ? "#80C6FF" : "#F3443F"}
+              onChange={handleRoutesChange}
             />
 
             {errorBanner}
@@ -637,22 +624,48 @@ export function EventDetail({
               )}
             </div>
 
-            {event.gpx_track && event.gpx_track.length > 1 && (
+            {event.routes.length > 0 && (
               <div className="flex flex-col gap-2">
-                <RouteMap track={event.gpx_track} accent={accent} />
-                {event.gpx_url && (
-                  <a
-                    href={gpxDownloadUrl(event.gpx_url, event.title)}
-                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm cursor-pointer"
-                    style={{
-                      background: "#1D1F23",
-                      border: "1px solid #24272B",
-                      color: "#80C6FF",
-                    }}
+                <RouteMap routes={event.routes} accent={accent} />
+                {event.routes.map((route, i) => (
+                  <div
+                    key={i}
+                    className="rounded-xl p-3 flex items-center gap-3"
+                    style={{ background: "#1D1F23", border: "1px solid #24272B" }}
                   >
-                    <Download size={14} /> Descargar ruta (.gpx)
-                  </a>
-                )}
+                    {event.routes.length > 1 && (
+                      <svg width="18" height="10" className="shrink-0" aria-hidden>
+                        <line
+                          x1="1" y1="5" x2="17" y2="5"
+                          stroke={accent} strokeWidth="2.5" strokeLinecap="round"
+                          strokeDasharray={routeDash(i) || undefined}
+                        />
+                      </svg>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm truncate" style={{ color: "#EDEFF2" }}>
+                        {route.name}
+                      </p>
+                      <p
+                        className="text-xs font-[family-name:var(--font-mono)]"
+                        style={{ color: accent }}
+                      >
+                        {route.distance_km} km
+                        {route.elevation_m != null && `   ·   +${route.elevation_m} m`}
+                      </p>
+                    </div>
+                    {route.url && (
+                      <a
+                        href={gpxDownloadUrl(route.url, event.title, route.name)}
+                        aria-label={`Descargar ${route.name}`}
+                        className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg shrink-0 cursor-pointer"
+                        style={{ border: `1px solid ${accent}`, color: accent }}
+                      >
+                        <Download size={13} /> GPX
+                      </a>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
 

@@ -38,6 +38,7 @@ src/
   lib/poster.ts         dibuja el cartel compartible en un canvas
   lib/gpx.ts            parsea GPX, calcula distancia/desnivel y remuestrea
   lib/tiles.ts          capa de teselas Leaflet (Stadia con fallback a CARTO)
+  lib/routeStyle.ts     trazo (sólido/guiones/puntos) por ruta
   lib/badges/catalog.ts catálogo declarativo de insignias y metales
   lib/badges/paw.ts     pata de oso y símbolos, dibujados en canvas
   lib/badges/render.ts  compone el sticker 512×512 y lo exporta a WebP
@@ -51,7 +52,8 @@ src/
     EventModal.tsx      alta de evento al tocar un día
     EventDetail.tsx     pantalla de detalle + edición + asistencia
     MapPicker.tsx       buscador Nominatim + mapa Leaflet compacto y fullscreen
-    RouteMap.tsx        mapa de solo lectura con la traza del GPX
+    RouteFields.tsx     editor de rutas (alta y edición)
+    RouteMap.tsx        mapa de solo lectura con las trazas
     SharePoster.tsx     vista previa del cartel + compartir / descargar
     ProfileScreen.tsx   perfil y cerrar sesión
 supabase/*.sql          migración inicial + parches sueltos (ver abajo)
@@ -115,21 +117,39 @@ cartel con `lib/poster.ts` y lo manda a la hoja nativa de compartir
   el gesto siga vivo al llamar a `navigator.share`.
 
 ### Rutas GPX
-Cualquier evento puede llevar un `.gpx`. Se sube desde el alta y desde la edición,
-y en el detalle se ve la traza en un mapa con un botón para descargarla.
+Un evento puede llevar varias rutas. Las carreras de comunidad casi siempre
+ofrecen dos o tres distancias y cada una tiene su archivo; **las rodadas de
+equipo llevan una sola**, y eso lo impone la interfaz (`max` de `RouteFields`),
+no la base — una restricción en Postgres obligaría a migrar el día que el equipo
+organice una rodada con dos opciones.
 
-- **Se guarda en dos lugares a propósito.** `eventos.gpx_url` apunta al archivo
-  completo en Storage (lo único que sirve para cargar la ruta en un Garmin o un
-  Wahoo, y pesa megas); `eventos.gpx_track` guarda la misma ruta remuestreada a
-  120 puntos `[lat, lng, ele]`. El mapa y el cartel leen la columna, así que abrir
-  un evento no baja el `.gpx`. Son ~3 kB por evento, medidos.
+- **`eventos.routes` es un arreglo jsonb**, no una tabla aparte, porque las rutas
+  nunca se consultan solas: se leen y se escriben siempre junto con su evento.
+  Una tabla obligaría a un segundo fetch, sus propias policies y su propio canal
+  de realtime sin ganar nada. Cada entrada es
+  `{name, url, track, distance_km, elevation_m}`.
+- **`url` apunta al `.gpx` completo en Storage** (lo único que sirve para cargar
+  la ruta en un Garmin o un Wahoo, y pesa megas); **`track` son ~120 puntos**
+  `[lat, lng, ele]`. El mapa y el cartel leen `track`, así que abrir un evento no
+  baja ningún archivo. Son ~3 kB por ruta, medidos.
+- **El nombre del archivo en Storage lleva un sufijo aleatorio**, no el índice de
+  la ruta: con el índice, borrar la corta y subir otra reescribiría el archivo de
+  la larga.
 - **Nada de librerías de GPX**: es XML y `DOMParser` viene en el navegador.
 - **Validar por extensión, no por MIME.** En iOS el `.gpx` sale de la app Archivos
   y llega con `type` vacío o `application/octet-stream`; filtrar por MIME rechaza
   archivos buenos justo en el teléfono, que es donde se usa.
-- **Distancia y desnivel se autollenan** al elegir el archivo, pero quedan
-  editables: un GPX planeado a mano trae ruido y el organizador puede querer
-  redondear.
+- **El nombre de la ruta se propone desde el nombre del archivo**
+  (`ruta-larga-60k.gpx` → "Ruta larga 60k") y queda editable: suele ser el mismo
+  que usa el cartel de la carrera.
+- **Las rutas se distinguen en el mapa por el trazo, no por color** (sólido,
+  guiones, puntos). La paleta tiene un acento por tipo de evento e inventar
+  colores por ruta rompe esa lectura. `lib/routeStyle.ts` es el único lugar donde
+  vive esa lista, para que mapa y leyenda no se desincronicen.
+- **En equipo la distancia y el desnivel se copian al evento** (columnas
+  `distance`/`elevation`, que la tarjeta ya mostraba) y quedan editables. En
+  comunidad no: ahí cada ruta lleva los suyos y un solo par de campos no podría
+  representarlas.
 - **El desnivel se suaviza antes de acumularlo.** Solo el umbral de 3 m no basta:
   si el ruido del altímetro oscila más de eso entre muestras, cada oscilación
   cuenta como subida y una rodada plana reporta cientos de metros. Se promedia con
@@ -138,6 +158,12 @@ y en el detalle se ve la traza en un mapa con un botón para descargarla.
 - **El `download` de un `<a>` no funciona cross-origin** y Storage es otro origen:
   sin el `?download=` de Supabase (ver `gpxDownloadUrl`) el `.gpx` se abre como XML
   en una pestaña en vez de descargarse.
+- **Si falla la subida de un archivo se sigue con los demás.** La traza ya quedó
+  guardada, así que esa ruta se ve en el mapa aunque no se pueda descargar; se
+  avisa cuáles fallaron por nombre.
+- **`App.tsx` normaliza `routes` a `[]`** al entrar los datos (fetch, realtime
+  INSERT y UPDATE). Las filas viejas y los payloads sin la columna llegarían con
+  `undefined` y cada componente tendría que defenderse por su cuenta.
 
 ### Sistema de insignias
 Insignias tipo videojuego para el equipo. **Se reparten a mano**: la app no calcula
@@ -187,8 +213,9 @@ Tres tablas en `public`, todas con RLS activo:
 - **`event_attendees`** — PK `(event_id, user_id)`, con `display_name` y `avatar_url`
   desnormalizados. Lectura pública; cada quien inserta y borra su propia fila.
 
-Bucket público `event-images` para las imágenes y también para los `.gpx`; el
-archivo se nombra con el id del evento (`<id>.jpg`, `<id>.gpx`). El bucket se creó
+Bucket público `event-images` para las imágenes y también para los `.gpx`; la
+imagen se nombra con el id del evento (`<id>.jpg`) y cada ruta con el id más un
+sufijo aleatorio (`<id>-3f9a1c22.gpx`). El bucket se creó
 sin `allowed_mime_types`, así que acepta el GPX sin tocar nada de storage — el
 nombre del bucket se quedó corto, pero renombrarlo rompería las URLs ya
 compartidas.
@@ -201,8 +228,8 @@ que deduplica por id — así la app no depende de que el canal esté vivo.
 > corrieron a mano en el SQL Editor. `migration.sql` por sí solo **no** reproduce la
 > base actual: le faltan las columnas de `fix-attendees-columns.sql`, la policy de
 > `fix-profiles-insert.sql` y los `GRANT` de `fix-grants.sql` (sin esos GRANT, RLS no
-> deja hacer nada) y las columnas GPX de `add-gpx.sql`. Para levantar un proyecto
-> nuevo hay que correr los siete archivos en orden. Consolidarlos en un solo
+> deja hacer nada) y `add-gpx.sql` + `add-routes.sql` + `drop-gpx-columns.sql`.
+> Para levantar un proyecto nuevo hay que correr los nueve archivos en orden. Consolidarlos en un solo
 > `schema.sql` idempotente es tarea pendiente.
 >
 > Ojo con el orden al desplegar: el insert de `EventModal` manda `gpx_url` y
@@ -246,8 +273,9 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
   muestra el logo del equipo dentro de un pentágono. (El formulario de equipo no tuvo
   imagen entre `dd6c9e1` y este cambio; se reactivó a propósito.)
 - El enlace al post original sigue siendo solo de comunidad.
-- El **GPX sí es para los dos tipos**: una carrera de comunidad también tiene ruta,
-  y el archivo vale igual venga de donde venga.
+- El **GPX es para los dos tipos**: una carrera de comunidad también tiene ruta.
+  Pero **comunidad admite varias rutas y equipo solo una**, porque las carreras se
+  anuncian con dos o tres distancias y las rodadas del equipo son una sola salida.
 - La asistencia va ligada a la cuenta del usuario, no a texto libre.
 - El cartel compartible **no lleva enlace ni QR** por ahora: la app pide cuenta, así
   que un QR llevaría a un muro de login. Ya hay hosting, así que lo único que falta
@@ -275,9 +303,10 @@ que sigue.
    usuario cambia su nombre en `profiles`.
 6. **No se puede quitar una imagen ya subida**, solo reemplazarla por otra. Lo
    mismo con el GPX.
-7. **`App.tsx` trae `gpx_track` de todos los eventos** con su `select("*")`. Son
-   ~3 kB por evento con ruta; con muchos eventos habrá que pasar a una lista
-   explícita de columnas y cargar la traza solo al abrir el detalle.
+7. **`App.tsx` trae `routes` completo de todos los eventos** con su `select("*")`.
+   Son ~3 kB por ruta, y una carrera con tres rutas son ~9 kB; con muchos eventos
+   habrá que pasar a una lista explícita de columnas y cargar las trazas solo al
+   abrir el detalle.
 
 ## Despliegue
 **Vercel está conectado al repo desde su panel**, no por archivos: no hay
