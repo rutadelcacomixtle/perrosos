@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2 } from "lucide-react";
 import type L from "leaflet";
-import { getTileLayer } from "../lib/tiles";
-import { routeDash } from "../lib/routeStyle";
+import {
+  getTileLayer, TILE_CASING, TILE_BACKDROP, type TileStyle,
+} from "../lib/tiles";
+import { routeColor, byDistanceDesc } from "../lib/routeStyle";
 import { RouteSwatch } from "./RouteSwatch";
 import type { EventRoute } from "../types";
 
@@ -26,36 +28,39 @@ function drawRoutes(
   L: typeof import("leaflet"),
   map: L.Map,
   routes: EventRoute[],
-  accent: string
+  accent: string,
+  style: TileStyle
 ): L.LatLngBounds {
   const bounds = L.latLngBounds([]);
+  const casing = TILE_CASING[style];
 
   routes.forEach((route, i) => {
+    const color = routeColor(i, routes.length, accent);
     const latlngs = route.track.map(
       ([lat, lng]) => [lat, lng] as [number, number]
     );
 
-    // Trazo doble: uno oscuro y ancho abajo para que el acento se despegue del
-    // mapa. Sin el contorno la línea se pierde sobre las carreteras claras.
-    L.polyline(latlngs, { color: "#0e0f11", weight: 7, opacity: 0.9 }).addTo(map);
+    // Trazo doble: un contorno ancho abajo y el color encima. Sin ese halo la
+    // línea se pierde sobre las carreteras del fondo, y es además lo que
+    // permite usar la misma paleta sobre el mapa oscuro y el claro.
+    L.polyline(latlngs, { color: casing, weight: 7, opacity: 0.9 }).addTo(map);
     L.polyline(latlngs, {
-      color: accent,
+      color,
       weight: 3.5,
       lineJoin: "round",
       lineCap: "round",
-      dashArray: routeDash(i) || undefined,
     }).addTo(map);
 
     latlngs.forEach((p) => bounds.extend(p));
 
-    // Solo la primera ruta marca salida y meta. Con dos o tres rutas que salen
-    // del mismo lugar, los puntos se encimarían sin aportar nada.
+    // Solo la ruta más larga marca salida y meta. Con dos o tres rutas que
+    // salen del mismo lugar, los puntos se encimarían sin aportar nada.
     if (i === 0) {
       L.circleMarker(latlngs[0]!, {
-        radius: 5, color: "#0e0f11", weight: 2, fillColor: accent, fillOpacity: 1,
+        radius: 5, color: casing, weight: 2, fillColor: color, fillOpacity: 1,
       }).addTo(map);
       L.circleMarker(latlngs[latlngs.length - 1]!, {
-        radius: 5, color: accent, weight: 2, fillColor: "#0e0f11", fillOpacity: 1,
+        radius: 5, color, weight: 2, fillColor: casing, fillOpacity: 1,
       }).addTo(map);
     }
   });
@@ -80,8 +85,10 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
 
   // Sin memo, `filter` devuelve un arreglo nuevo en cada render y los efectos
   // destruirían y recrearían el mapa sin parar.
+  // Ordenadas de la más larga a la más corta: el color depende del puesto, no
+  // del orden en que se subieron los archivos.
   const drawable = useMemo(
-    () => routes.filter((r) => r.track.length > 1),
+    () => byDistanceDesc(routes.filter((r) => r.track.length > 1)),
     [routes]
   );
 
@@ -102,10 +109,17 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
         touchZoom: false,
         doubleClickZoom: false,
         keyboard: false,
-      });
+        // leaflet-rotate parchea Leaflet globalmente al importarse para el mapa
+        // grande, y sus defaults se cuelan en cualquier mapa creado despues. Sin
+        // esto, al cerrar el fullscreen el compacto reaparece con una brujula.
+        rotate: false,
+        rotateControl: false,
+      } as L.MapOptions);
 
-      getTileLayer(L).addTo(map);
-      map.fitBounds(drawRoutes(L, map, drawable, accent), { padding: [18, 18] });
+      getTileLayer(L, "dark").addTo(map);
+      map.fitBounds(drawRoutes(L, map, drawable, accent, "dark"), {
+        padding: [18, 18],
+      });
 
       compactMapRef.current = map;
       // El contenedor mide 0 px mientras el layout se asienta; sin esto el mapa
@@ -137,9 +151,13 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
         touchRotate: true,
       } as L.MapOptions);
 
-      getTileLayer(L).addTo(map);
+      // Fondo claro con relieve: en pantalla completa lo que importa es ver
+      // dónde sube y dónde baja, no que el mapa combine con la app.
+      getTileLayer(L, "outdoors").addTo(map);
       L.control.zoom({ position: "bottomright" }).addTo(map);
-      map.fitBounds(drawRoutes(L, map, drawable, accent), { padding: [28, 28] });
+      map.fitBounds(drawRoutes(L, map, drawable, accent, "outdoors"), {
+        padding: [28, 28],
+      });
 
       fullMapRef.current = map;
       setTimeout(() => map.invalidateSize(), 200);
@@ -162,7 +180,7 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
           onClick={() => setIsFullScreen(true)}
           className="w-full h-48 rounded-xl overflow-hidden"
           style={{
-            background: "#17181B",
+            background: TILE_BACKDROP.dark,
             border: "1px solid #24272B",
             cursor: "pointer",
           }}
@@ -200,13 +218,13 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
             <div className="flex-1 min-w-0 flex flex-col gap-1">
               {drawable.map((route, i) => (
                 <div key={i} className="flex items-center gap-2 min-w-0">
-                  {drawable.length > 1 && <RouteSwatch index={i} accent={accent} />}
+                  <RouteSwatch index={i} count={drawable.length} accent={accent} />
                   <span className="text-xs truncate" style={{ color: "#EDEFF2" }}>
                     {route.name}
                   </span>
                   <span
                     className="text-xs font-[family-name:var(--font-mono)] shrink-0"
-                    style={{ color: accent }}
+                    style={{ color: routeColor(i, drawable.length, accent) }}
                   >
                     {route.distance_km} km
                   </span>
@@ -221,7 +239,11 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
               Listo
             </button>
           </div>
-          <div ref={fullRef} className="flex-1" style={{ background: "#17181B" }} />
+          <div
+            ref={fullRef}
+            className="flex-1"
+            style={{ background: TILE_BACKDROP.outdoors }}
+          />
         </div>
       )}
     </>

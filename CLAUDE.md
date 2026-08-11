@@ -37,8 +37,8 @@ src/
   lib/format.ts         todayKey, formatLongDate, formatTime12
   lib/poster.ts         dibuja el cartel compartible en un canvas
   lib/gpx.ts            parsea GPX, calcula distancia/desnivel y remuestrea
-  lib/tiles.ts          capa de teselas Leaflet (Stadia con fallback a CARTO)
-  lib/routeStyle.ts     trazo (sólido/guiones/puntos) por ruta
+  lib/tiles.ts          teselas Leaflet: oscuras y Outdoors, casing y backdrop
+  lib/routeStyle.ts     paleta de las rutas y orden por distancia
   lib/badges/catalog.ts catálogo declarativo de insignias y metales
   lib/badges/paw.ts     pata de oso y símbolos, dibujados en canvas
   lib/badges/render.ts  compone el sticker 512×512 y lo exporta a WebP
@@ -54,7 +54,7 @@ src/
     MapPicker.tsx       buscador Nominatim + mapa Leaflet compacto y fullscreen
     RouteFields.tsx     editor de rutas (alta y edición)
     RouteMap.tsx        mapa de las trazas, compacto + pantalla completa
-    RouteSwatch.tsx     el trazo de una ruta, para las leyendas
+    RouteSwatch.tsx     la línea de color de una ruta, para las leyendas
     SharePoster.tsx     vista previa del cartel + compartir / descargar
     ProfileScreen.tsx   perfil y cerrar sesión
 supabase/*.sql          migración inicial + parches sueltos (ver abajo)
@@ -143,16 +143,40 @@ organice una rodada con dos opciones.
 - **El nombre de la ruta se propone desde el nombre del archivo**
   (`ruta-larga-60k.gpx` → "Ruta larga 60k") y queda editable: suele ser el mismo
   que usa el cartel de la carrera.
-- **Las rutas se distinguen en el mapa por el trazo, no por color** (sólido,
-  guiones, puntos). La paleta tiene un acento por tipo de evento e inventar
-  colores por ruta rompe esa lectura. `lib/routeStyle.ts` es el único lugar donde
-  vive esa lista y `RouteSwatch.tsx` la única forma de dibujarla, para que mapa y
-  leyendas no se desincronicen.
-- **El mapa compacto es estático y se toca para abrirlo a pantalla completa**,
-  con zoom y rotación de dos dedos igual que el de `MapPicker`. Tiene que ser
-  estático: vive en una pantalla que se scrollea con el dedo y si capturara el
-  gesto no se podría pasar de largo. La pista "Ver mapa" existe justamente porque
-  sin ella un mapa que no responde al arrastre se lee como roto.
+- **Las rutas se distinguen por color, todas con trazo sólido.** El color va por
+  **distancia**, no por orden de subida: la más larga primero. `byDistanceDesc`
+  ordena y `routeColor` asigna; con una sola ruta se usa el acento del evento, así
+  que las rodadas de equipo conservan su azul en vez de salir rojas.
+
+  | Puesto | Color | |
+  |---|---|---|
+  | Más larga | `#F3443F` | rojo del acento de comunidad |
+  | 2ª | `#00A6A6` | teal |
+  | 3ª | `#8B5CF6` | violeta |
+  | 4ª | `#E0218A` | magenta |
+
+  Es **una sola paleta para los dos fondos**. Si hubiera una por fondo, la misma
+  ruta cambiaría de color al abrir el mapa grande y la leyenda dejaría de
+  corresponder; lo que se invierte con las teselas es el contorno del trazo
+  (`TILE_CASING`), y ese halo es lo que hace legible cualquier color encima de
+  cualquier mapa. Descartados: la rampa de calor (el amarillo desaparece sobre
+  fondo claro), el naranja (se confunde con las carreteras de Outdoors), el verde
+  (parques) y el azul claro (agua). Rojo y teal es el par más robusto para el caso
+  típico de dos rutas: distinto tono **y** distinta luminosidad, así que aguanta
+  el daltonismo.
+- **El mapa compacto es estático y se toca para abrirlo a pantalla completa.**
+  Tiene que ser estático: vive en una pantalla que se scrollea con el dedo y si
+  capturara el gesto no se podría pasar de largo. La pista "Ver mapa" existe
+  justamente porque sin ella un mapa que no responde al arrastre se lee como roto.
+- **El mapa grande usa teselas Outdoors (claras, con relieve)** en vez de las
+  oscuras de la app: ahí lo que importa es ver dónde sube y dónde baja, no que
+  combine. Requiere la key de Stadia; sin ella cae a CARTO Positron, claro pero
+  plano. El fondo del contenedor (`TILE_BACKDROP`) también cambia, o asoman
+  parches oscuros mientras cargan las teselas.
+- **`leaflet-rotate` parchea Leaflet globalmente** al importarse para el mapa
+  grande, y sus defaults se cuelan en cualquier mapa creado después. Por eso el
+  compacto pasa `rotate: false, rotateControl: false`: sin eso, al cerrar el
+  fullscreen reaparecía con una brújula encima.
 - **Al abrir el mapa grande se destruye el compacto** (mismo patrón que
   `MapPicker`), para no tener dos instancias de Leaflet vivas sobre el mismo
   contenido.

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Route, X, Plus } from "lucide-react";
 import { parseGpxFile } from "../lib/gpx";
+import { byDistanceDesc, routeColor } from "../lib/routeStyle";
 import { RouteSwatch } from "./RouteSwatch";
 import type { EventRoute } from "../types";
 
@@ -53,7 +54,9 @@ export function RouteFields({ routes, max, accent, onChange }: RouteFieldsProps)
       file,
     };
 
-    onChange(multiple ? [...routes, draft] : [draft]);
+    // Se guardan ordenadas de la mas larga a la mas corta: el color de cada una
+    // depende de su puesto, no del orden en que se eligieron los archivos.
+    onChange(multiple ? byDistanceDesc([...routes, draft]) : [draft]);
   }
 
   function rename(index: number, name: string) {
@@ -73,7 +76,9 @@ export function RouteFields({ routes, max, accent, onChange }: RouteFieldsProps)
           className="rounded-md p-2.5 flex items-center gap-2.5"
           style={{ background: "#1D1F23", border: "1px solid #24272B" }}
         >
-          {multiple && <RouteSwatch index={i} accent={accent} />}
+          {multiple && (
+            <RouteSwatch index={i} count={routes.length} accent={accent} />
+          )}
           <div className="flex-1 min-w-0 flex flex-col gap-1">
             <input
               value={route.name}
@@ -88,7 +93,7 @@ export function RouteFields({ routes, max, accent, onChange }: RouteFieldsProps)
             />
             <span
               className="text-xs font-[family-name:var(--font-mono)]"
-              style={{ color: accent }}
+              style={{ color: routeColor(i, routes.length, accent) }}
             >
               {route.distance_km} km
               {route.elevation_m != null && `   ·   +${route.elevation_m} m`}

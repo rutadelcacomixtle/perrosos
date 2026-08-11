@@ -17,6 +17,7 @@ import {
 import { SharePoster } from "./SharePoster";
 import { supabase } from "../lib/supabase";
 import { uploadEventImage, uploadEventGpx, gpxDownloadUrl } from "../lib/upload";
+import { byDistanceDesc, routeColor } from "../lib/routeStyle";
 import { RouteSwatch } from "./RouteSwatch";
 import { RouteFields, type DraftRoute } from "./RouteFields";
 import { formatLongDate, formatTime12 } from "../lib/format";
@@ -627,22 +628,24 @@ export function EventDetail({
             {event.routes.length > 0 && (
               <div className="flex flex-col gap-2">
                 <RouteMap routes={event.routes} accent={accent} />
-                {event.routes.map((route, i) => (
+                {byDistanceDesc(event.routes).map((route, i) => (
                   <div
                     key={i}
                     className="rounded-xl p-3 flex items-center gap-3"
                     style={{ background: "#1D1F23", border: "1px solid #24272B" }}
                   >
-                    {event.routes.length > 1 && (
-                      <RouteSwatch index={i} accent={accent} />
-                    )}
+                    <RouteSwatch
+                      index={i}
+                      count={event.routes.length}
+                      accent={accent}
+                    />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm truncate" style={{ color: "#EDEFF2" }}>
                         {route.name}
                       </p>
                       <p
                         className="text-xs font-[family-name:var(--font-mono)]"
-                        style={{ color: accent }}
+                        style={{ color: routeColor(i, event.routes.length, accent) }}
                       >
                         {route.distance_km} km
                         {route.elevation_m != null && `   ·   +${route.elevation_m} m`}
@@ -653,7 +656,10 @@ export function EventDetail({
                         href={gpxDownloadUrl(route.url, event.title, route.name)}
                         aria-label={`Descargar ${route.name}`}
                         className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg shrink-0 cursor-pointer"
-                        style={{ border: `1px solid ${accent}`, color: accent }}
+                        style={{
+                          border: `1px solid ${routeColor(i, event.routes.length, accent)}`,
+                          color: routeColor(i, event.routes.length, accent),
+                        }}
                       >
                         <Download size={13} /> GPX
                       </a>
