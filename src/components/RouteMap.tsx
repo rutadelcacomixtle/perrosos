@@ -1,12 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Maximize2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Maximize2, LocateFixed, Locate } from "lucide-react";
 import type L from "leaflet";
 import {
   getTileLayer, TILE_CASING, TILE_BACKDROP, type TileStyle,
 } from "../lib/tiles";
 import { routeColor, byDistanceDesc } from "../lib/routeStyle";
 import { RouteSwatch } from "./RouteSwatch";
+import {
+  WATCH_OPTIONS, geolocationErrorMessage, metersToTrack,
+} from "../lib/geolocation";
 import type { EventRoute } from "../types";
+
+// Azul convencional de "yo estoy aqui", el mismo de cualquier mapa. A proposito
+// no es ninguno de los colores de las rutas ni el acento de equipo.
+const LOCATE_BLUE = "#2E7DFF";
+
+/**
+ * `off`       sin seguir la ubicacion
+ * `following` el mapa se recentra en cada lectura
+ * `free`      se sigue leyendo la ubicacion, pero el usuario movio el mapa y
+ *             manda su encuadre hasta que vuelva a tocar el boton
+ */
+type LocateState = "off" | "following" | "free";
 
 // Sobre el acento azul del equipo el texto va oscuro; sobre el rojo de
 // comunidad va claro. Es la regla de contraste de la paleta.
@@ -82,6 +97,16 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
   const compactMapRef = useRef<L.Map | null>(null);
   const fullMapRef = useRef<L.Map | null>(null);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [locateState, setLocateState] = useState<LocateState>("off");
+  const [locError, setLocError] = useState<string | null>(null);
+  const [offTrack, setOffTrack] = useState<number | null>(null);
+  const watchIdRef = useRef<number | null>(null);
+  const locLayersRef = useRef<{ marker: L.Marker; halo: L.Circle } | null>(null);
+  const lastPosRef = useRef<GeolocationPosition | null>(null);
+  const leafletRef = useRef<typeof import("leaflet") | null>(null);
+  // En un ref y no en estado: lo lee el callback del watch, que se registra una
+  // sola vez y capturaria un valor viejo.
+  const followRef = useRef(false);
 
   // Sin memo, `filter` devuelve un arreglo nuevo en cada render y los efectos
   // destruirían y recrearían el mapa sin parar.
@@ -91,6 +116,122 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
     () => byDistanceDesc(routes.filter((r) => r.track.length > 1)),
     [routes]
   );
+
+  // Pinta o mueve el punto sobre el mapa grande. Se llama desde el watch y
+  // tambien justo despues de crear el mapa, para que al reabrir no haya que
+  // esperar a la siguiente lectura del GPS.
+  const drawLocation = useCallback((pos: GeolocationPosition) => {
+    const L = leafletRef.current;
+    const map = fullMapRef.current;
+    if (!L || !map) return;
+
+    const { latitude, longitude, accuracy } = pos.coords;
+    const latlng: [number, number] = [latitude, longitude];
+
+    if (!locLayersRef.current) {
+      // El circulo de precision no es decoracion: bajo los arboles o en una
+      // barranca el GPS se va decenas de metros, y sin el circulo el punto
+      // aparenta una certeza que no tiene.
+      const halo = L.circle(latlng, {
+        radius: accuracy,
+        color: LOCATE_BLUE,
+        weight: 1,
+        opacity: 0.5,
+        fillColor: LOCATE_BLUE,
+        fillOpacity: 0.12,
+      }).addTo(map);
+
+      const marker = L.marker(latlng, {
+        icon: L.divIcon({
+          className: "",
+          html: '<div class="perrosos-locate"><span class="perrosos-locate-pulse"></span><span class="perrosos-locate-dot"></span></div>',
+          iconSize: [20, 20],
+          iconAnchor: [10, 10],
+        }),
+        // Por encima de las trazas: saber donde estas importa mas que ver el
+        // trozo de linea que el punto tapa.
+        zIndexOffset: 1000,
+        interactive: false,
+      }).addTo(map);
+
+      locLayersRef.current = { marker, halo };
+    } else {
+      locLayersRef.current.marker.setLatLng(latlng);
+      locLayersRef.current.halo.setLatLng(latlng);
+      locLayersRef.current.halo.setRadius(accuracy);
+    }
+
+    if (followRef.current) {
+      map.setView(latlng, Math.max(map.getZoom(), 15), { animate: true });
+    }
+
+    // A que distancia de la ruta mas cercana esta. Sirve para el caso real:
+    // saber si te saliste del trazo.
+    const nearest = Math.min(
+      ...drawable.map((r) => metersToTrack(latitude, longitude, r.track))
+    );
+    setOffTrack(Number.isFinite(nearest) ? Math.round(nearest) : null);
+  }, [drawable]);
+
+  const stopLocate = useCallback(() => {
+    if (watchIdRef.current != null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    followRef.current = false;
+    locLayersRef.current = null;
+    lastPosRef.current = null;
+    setLocateState("off");
+    setOffTrack(null);
+  }, []);
+
+  function toggleLocate() {
+    if (!("geolocation" in navigator)) {
+      setLocError("Este navegador no puede dar tu ubicación.");
+      return;
+    }
+    setLocError(null);
+
+    if (locateState === "following") {
+      // Ya te esta siguiendo: el siguiente toque apaga y suelta el GPS.
+      stopLocate();
+      return;
+    }
+
+    if (locateState === "free") {
+      // Sigue leyendo, solo hay que volver a centrar.
+      followRef.current = true;
+      setLocateState("following");
+      if (lastPosRef.current) drawLocation(lastPosRef.current);
+      return;
+    }
+
+    followRef.current = true;
+    setLocateState("following");
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        lastPosRef.current = pos;
+        setLocError(null);
+        drawLocation(pos);
+      },
+      (error) => {
+        setLocError(geolocationErrorMessage(error));
+        // Un permiso denegado no se arregla reintentando; los demas errores son
+        // pasajeros (un tunel, un primer fix lento) y el watch sigue vivo.
+        if (error.code === error.PERMISSION_DENIED) stopLocate();
+      },
+      WATCH_OPTIONS
+    );
+  }
+
+  // Soltar el GPS al cerrar el mapa y al desmontar. Sin esto el watch sigue
+  // corriendo con el evento cerrado y se come la bateria.
+  useEffect(() => {
+    if (!isFullScreen && watchIdRef.current != null) stopLocate();
+  }, [isFullScreen, stopLocate]);
+
+  useEffect(() => stopLocate, [stopLocate]);
+
 
   // Mapa compacto. Se desmonta al abrir el de pantalla completa para no tener
   // dos instancias de Leaflet vivas sobre el mismo contenido.
@@ -159,7 +300,21 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
         padding: [28, 28],
       });
 
+      // Mover el mapa a mano manda: seguir recentrando mientras el usuario
+      // intenta mirar mas adelante es pelearse con el. Vuelve a seguir cuando
+      // toque el boton otra vez.
+      map.on("dragstart", () => {
+        if (followRef.current) {
+          followRef.current = false;
+          setLocateState((prev) => (prev === "following" ? "free" : prev));
+        }
+      });
+
       fullMapRef.current = map;
+      leafletRef.current = L;
+      // Si ya habia una lectura (se cerro y se reabrio el mapa), se pinta ya en
+      // vez de esperar a la siguiente del GPS.
+      if (lastPosRef.current) drawLocation(lastPosRef.current);
       setTimeout(() => map.invalidateSize(), 200);
     });
 
@@ -167,8 +322,11 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
       cancelled = true;
       fullMapRef.current?.remove();
       fullMapRef.current = null;
+      // Las capas eran de ese mapa; al recrearlo hay que volver a pintarlas.
+      locLayersRef.current = null;
     };
-  }, [drawable, accent, isFullScreen]);
+  }, [drawable, accent, isFullScreen, drawLocation]);
+
 
   if (drawable.length === 0) return null;
 
@@ -239,11 +397,59 @@ export function RouteMap({ routes, accent }: RouteMapProps) {
               Listo
             </button>
           </div>
-          <div
-            ref={fullRef}
-            className="flex-1"
-            style={{ background: TILE_BACKDROP.outdoors }}
-          />
+          {locError && (
+            <p
+              className="text-xs px-3 py-2 shrink-0"
+              style={{ background: "#2a1a1a", color: "#ff6b6b" }}
+            >
+              {locError}
+            </p>
+          )}
+
+          <div className="flex-1 relative">
+            <div
+              ref={fullRef}
+              className="absolute inset-0"
+              style={{ background: TILE_BACKDROP.outdoors }}
+            />
+
+            {/* A que distancia del trazo vas. Es la pregunta real cuando miras
+                el mapa a media rodada: si te saliste o no. */}
+            {offTrack != null && locateState !== "off" && (
+              <div
+                className="absolute top-3 left-3 px-2.5 py-1.5 rounded-lg text-xs font-[family-name:var(--font-mono)]"
+                style={{
+                  background: "rgba(14,15,17,0.85)",
+                  color: offTrack > 100 ? "#ff6b6b" : "#EDEFF2",
+                  border: `1px solid ${offTrack > 100 ? "#ff6b6b" : "#34383D"}`,
+                  zIndex: 900,
+                }}
+              >
+                {offTrack > 100
+                  ? `A ${offTrack} m de la ruta`
+                  : `Sobre la ruta (±${offTrack} m)`}
+              </div>
+            )}
+
+            {/* Encima del control de zoom, que Leaflet pone en 800. */}
+            <button
+              onClick={toggleLocate}
+              aria-label="Encontrarme en la ruta"
+              aria-pressed={locateState !== "off"}
+              className="absolute right-3 flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm cursor-pointer"
+              style={{
+                bottom: 92,
+                zIndex: 900,
+                background:
+                  locateState === "following" ? LOCATE_BLUE : "rgba(14,15,17,0.85)",
+                border: `1px solid ${locateState === "off" ? "#34383D" : LOCATE_BLUE}`,
+                color: locateState === "following" ? "#FFFFFF" : LOCATE_BLUE,
+              }}
+            >
+              {locateState === "off" ? <Locate size={15} /> : <LocateFixed size={15} />}
+              {locateState === "free" ? "Centrar" : "Encontrarme"}
+            </button>
+          </div>
         </div>
       )}
     </>

@@ -39,6 +39,7 @@ src/
   lib/gpx.ts            parsea GPX, calcula distancia/desnivel y remuestrea
   lib/tiles.ts          teselas Leaflet: oscuras y Outdoors, casing y backdrop
   lib/routeStyle.ts     paleta de las rutas y orden por distancia
+  lib/geolocation.ts    opciones del watch, errores y distancia a la traza
   lib/badges/catalog.ts catálogo declarativo de insignias y metales
   lib/badges/paw.ts     pata de oso y símbolos, dibujados en canvas
   lib/badges/render.ts  compone el sticker 512×512 y lo exporta a WebP
@@ -173,6 +174,28 @@ organice una rodada con dos opciones.
   combine. Requiere la key de Stadia; sin ella cae a CARTO Positron, claro pero
   plano. El fondo del contenedor (`TILE_BACKDROP`) también cambia, o asoman
   parches oscuros mientras cargan las teselas.
+- **"Encontrarme" sigue tu posición sobre la ruta** en el mapa grande, con punto
+  azul, círculo de precisión y un aviso de a cuántos metros del trazo vas.
+  - **No es la ubicación en vivo de WhatsApp y no puede serlo**: una web app
+    pierde el GPS al bloquear la pantalla o cambiar de app. Sirve para mirar
+    dónde vas cuando sacas el teléfono, no para que te siga toda la rodada. Si
+    algún día hace falta lo segundo, es app nativa, no hay atajo.
+  - **El botón tiene tres estados**: apagado → siguiendo → libre. Mover el mapa a
+    mano pasa a "libre" y deja de recentrar, porque seguir recentrando mientras
+    alguien intenta mirar más adelante es pelearse con él; el botón vuelve a
+    centrar. Estando en "siguiendo", tocarlo apaga y suelta el GPS.
+  - **Hay que soltar el watch al cerrar el mapa.** Con `enableHighAccuracy` (que
+    es obligatorio: en la sierra la triangulación por wifi se equivoca por
+    kilómetros) el GPS se come la batería, y si no se llama a `clearWatch` sigue
+    corriendo con el evento cerrado.
+  - **El círculo de precisión no es decoración**: bajo los árboles o en una
+    barranca el GPS se va decenas de metros y sin el círculo el punto aparenta
+    una certeza que no tiene.
+  - El azul `#2E7DFF` es el convencional de "yo" en cualquier mapa, y a propósito
+    no es ninguno de los colores de las rutas ni el acento de equipo.
+  - Un permiso denegado no se arregla reintentando, así que ese error apaga el
+    seguimiento; los demás (un túnel, un primer fix lento) son pasajeros y el
+    watch sigue vivo.
 - **`leaflet-rotate` parchea Leaflet globalmente** al importarse para el mapa
   grande, y sus defaults se cuelan en cualquier mapa creado después. Por eso el
   compacto pasa `rotate: false, rotateControl: false`: sin eso, al cerrar el

@@ -45,3 +45,37 @@ html {
 .leaflet-bar {
   border: none !important;
 }
+
+/* Punto de "estoy aqui" en el mapa de rutas. Va en CSS y no como circleMarker
+   de Leaflet porque el latido necesita una animacion, y Leaflet inserta el
+   divIcon como HTML crudo. El azul es el convencional de "yo" en todos los
+   mapas; a proposito no es ninguno de los colores de las rutas. */
+.perrosos-locate {
+  position: relative;
+  width: 20px;
+  height: 20px;
+}
+.perrosos-locate-dot,
+.perrosos-locate-pulse {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+}
+.perrosos-locate-dot {
+  background: #2e7dff;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.perrosos-locate-pulse {
+  background: #2e7dff;
+  opacity: 0.45;
+  animation: perrosos-locate-pulse 2s ease-out infinite;
+}
+@keyframes perrosos-locate-pulse {
+  0% { transform: scale(1); opacity: 0.45; }
+  100% { transform: scale(3.2); opacity: 0; }
+}
+/* Quien pidio menos animacion no necesita un punto latiendo. */
+@media (prefers-reduced-motion: reduce) {
+  .perrosos-locate-pulse { animation: none; opacity: 0.25; }
+}
