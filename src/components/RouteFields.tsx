@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Route, X, Plus } from "lucide-react";
 import { parseGpxFile } from "../lib/gpx";
-import { routeDash } from "../lib/routeStyle";
+import { RouteSwatch } from "./RouteSwatch";
 import type { EventRoute } from "../types";
 
 /** Una ruta en el formulario. `file` es null cuando ya está subida. */
@@ -73,15 +73,7 @@ export function RouteFields({ routes, max, accent, onChange }: RouteFieldsProps)
           className="rounded-md p-2.5 flex items-center gap-2.5"
           style={{ background: "#1D1F23", border: "1px solid #24272B" }}
         >
-          {multiple && (
-            <svg width="18" height="10" className="shrink-0" aria-hidden>
-              <line
-                x1="1" y1="5" x2="17" y2="5"
-                stroke={accent} strokeWidth="2.5" strokeLinecap="round"
-                strokeDasharray={routeDash(i) || undefined}
-              />
-            </svg>
-          )}
+          {multiple && <RouteSwatch index={i} accent={accent} />}
           <div className="flex-1 min-w-0 flex flex-col gap-1">
             <input
               value={route.name}

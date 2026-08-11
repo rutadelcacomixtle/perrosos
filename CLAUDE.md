@@ -53,7 +53,8 @@ src/
     EventDetail.tsx     pantalla de detalle + edición + asistencia
     MapPicker.tsx       buscador Nominatim + mapa Leaflet compacto y fullscreen
     RouteFields.tsx     editor de rutas (alta y edición)
-    RouteMap.tsx        mapa de solo lectura con las trazas
+    RouteMap.tsx        mapa de las trazas, compacto + pantalla completa
+    RouteSwatch.tsx     el trazo de una ruta, para las leyendas
     SharePoster.tsx     vista previa del cartel + compartir / descargar
     ProfileScreen.tsx   perfil y cerrar sesión
 supabase/*.sql          migración inicial + parches sueltos (ver abajo)
@@ -145,7 +146,20 @@ organice una rodada con dos opciones.
 - **Las rutas se distinguen en el mapa por el trazo, no por color** (sólido,
   guiones, puntos). La paleta tiene un acento por tipo de evento e inventar
   colores por ruta rompe esa lectura. `lib/routeStyle.ts` es el único lugar donde
-  vive esa lista, para que mapa y leyenda no se desincronicen.
+  vive esa lista y `RouteSwatch.tsx` la única forma de dibujarla, para que mapa y
+  leyendas no se desincronicen.
+- **El mapa compacto es estático y se toca para abrirlo a pantalla completa**,
+  con zoom y rotación de dos dedos igual que el de `MapPicker`. Tiene que ser
+  estático: vive en una pantalla que se scrollea con el dedo y si capturara el
+  gesto no se podría pasar de largo. La pista "Ver mapa" existe justamente porque
+  sin ella un mapa que no responde al arrastre se lee como roto.
+- **Al abrir el mapa grande se destruye el compacto** (mismo patrón que
+  `MapPicker`), para no tener dos instancias de Leaflet vivas sobre el mismo
+  contenido.
+- **Cuidado con el z-index sobre Leaflet**: sus paneles van en 400 y sus
+  controles en 800, así que cualquier cosa encima del mapa necesita z-index
+  propio. La pista "Ver mapa" lo lleva, y por eso hay que esconderla cuando el
+  overlay de pantalla completa (`z-50`) está abierto: si no, flota encima de él.
 - **En equipo la distancia y el desnivel se copian al evento** (columnas
   `distance`/`elevation`, que la tarjeta ya mostraba) y quedan editables. En
   comunidad no: ahí cada ruta lleva los suyos y un solo par de campos no podría

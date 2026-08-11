@@ -17,7 +17,7 @@ import {
 import { SharePoster } from "./SharePoster";
 import { supabase } from "../lib/supabase";
 import { uploadEventImage, uploadEventGpx, gpxDownloadUrl } from "../lib/upload";
-import { routeDash } from "../lib/routeStyle";
+import { RouteSwatch } from "./RouteSwatch";
 import { RouteFields, type DraftRoute } from "./RouteFields";
 import { formatLongDate, formatTime12 } from "../lib/format";
 import { MapPicker } from "./MapPicker";
@@ -634,13 +634,7 @@ export function EventDetail({
                     style={{ background: "#1D1F23", border: "1px solid #24272B" }}
                   >
                     {event.routes.length > 1 && (
-                      <svg width="18" height="10" className="shrink-0" aria-hidden>
-                        <line
-                          x1="1" y1="5" x2="17" y2="5"
-                          stroke={accent} strokeWidth="2.5" strokeLinecap="round"
-                          strokeDasharray={routeDash(i) || undefined}
-                        />
-                      </svg>
+                      <RouteSwatch index={i} accent={accent} />
                     )}
                     <div className="flex-1 min-w-0">
                       <p className="text-sm truncate" style={{ color: "#EDEFF2" }}>
