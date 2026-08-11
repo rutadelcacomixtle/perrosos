@@ -36,6 +36,8 @@ src/
   lib/upload.ts         compresión y subida de imágenes a Storage
   lib/format.ts         todayKey, formatLongDate, formatTime12
   lib/poster.ts         dibuja el cartel compartible en un canvas
+  lib/gpx.ts            parsea GPX, calcula distancia/desnivel y remuestrea
+  lib/tiles.ts          capa de teselas Leaflet (Stadia con fallback a CARTO)
   lib/badges/catalog.ts catálogo declarativo de insignias y metales
   lib/badges/paw.ts     pata de oso y símbolos, dibujados en canvas
   lib/badges/render.ts  compone el sticker 512×512 y lo exporta a WebP
@@ -49,6 +51,7 @@ src/
     EventModal.tsx      alta de evento al tocar un día
     EventDetail.tsx     pantalla de detalle + edición + asistencia
     MapPicker.tsx       buscador Nominatim + mapa Leaflet compacto y fullscreen
+    RouteMap.tsx        mapa de solo lectura con la traza del GPX
     SharePoster.tsx     vista previa del cartel + compartir / descargar
     ProfileScreen.tsx   perfil y cerrar sesión
 supabase/*.sql          migración inicial + parches sueltos (ver abajo)
@@ -102,13 +105,39 @@ cartel con `lib/poster.ts` y lo manda a la hoja nativa de compartir
 - **Formatos**: 9:16 (1080×1920) para historias y estados, y 1:1 (1080×1080). El
   usuario elige en la vista previa.
 - **Sin imagen** (rodadas de equipo, y cualquier evento sin foto) se dibuja un perfil
-  de elevación con el color de acento en lugar de la imagen.
+  de elevación con el color de acento en lugar de la imagen. Si el evento trae GPX
+  ese perfil es el **real** de la ruta; si no, el trazo decorativo de siempre.
 - Tres cosas frágiles que ya están resueltas y conviene no romper: hay que esperar
   `document.fonts.load()` antes de dibujar o el cartel sale en Arial; la imagen se
   carga con `crossOrigin="anonymous"` o el canvas se contamina y no se puede exportar
   (Supabase Storage manda `access-control-allow-origin: *`, ya verificado); y el
   cartel se dibuja **antes** de que el usuario toque "Compartir", porque iOS exige que
   el gesto siga vivo al llamar a `navigator.share`.
+
+### Rutas GPX
+Cualquier evento puede llevar un `.gpx`. Se sube desde el alta y desde la edición,
+y en el detalle se ve la traza en un mapa con un botón para descargarla.
+
+- **Se guarda en dos lugares a propósito.** `eventos.gpx_url` apunta al archivo
+  completo en Storage (lo único que sirve para cargar la ruta en un Garmin o un
+  Wahoo, y pesa megas); `eventos.gpx_track` guarda la misma ruta remuestreada a
+  120 puntos `[lat, lng, ele]`. El mapa y el cartel leen la columna, así que abrir
+  un evento no baja el `.gpx`. Son ~3 kB por evento, medidos.
+- **Nada de librerías de GPX**: es XML y `DOMParser` viene en el navegador.
+- **Validar por extensión, no por MIME.** En iOS el `.gpx` sale de la app Archivos
+  y llega con `type` vacío o `application/octet-stream`; filtrar por MIME rechaza
+  archivos buenos justo en el teléfono, que es donde se usa.
+- **Distancia y desnivel se autollenan** al elegir el archivo, pero quedan
+  editables: un GPX planeado a mano trae ruido y el organizador puede querer
+  redondear.
+- **El desnivel se suaviza antes de acumularlo.** Solo el umbral de 3 m no basta:
+  si el ruido del altímetro oscila más de eso entre muestras, cada oscilación
+  cuenta como subida y una rodada plana reporta cientos de metros. Se promedia con
+  una ventana de 5 y luego se aplica histéresis. El suavizado se salta con menos de
+  30 puntos, porque esos archivos vienen de un planificador y ya están limpios.
+- **El `download` de un `<a>` no funciona cross-origin** y Storage es otro origen:
+  sin el `?download=` de Supabase (ver `gpxDownloadUrl`) el `.gpx` se abre como XML
+  en una pestaña en vez de descargarse.
 
 ### Sistema de insignias
 Insignias tipo videojuego para el equipo. **Se reparten a mano**: la app no calcula
@@ -158,8 +187,11 @@ Tres tablas en `public`, todas con RLS activo:
 - **`event_attendees`** — PK `(event_id, user_id)`, con `display_name` y `avatar_url`
   desnormalizados. Lectura pública; cada quien inserta y borra su propia fila.
 
-Bucket público `event-images` para las imágenes; el archivo se nombra con el id del
-evento.
+Bucket público `event-images` para las imágenes y también para los `.gpx`; el
+archivo se nombra con el id del evento (`<id>.jpg`, `<id>.gpx`). El bucket se creó
+sin `allowed_mime_types`, así que acepta el GPX sin tocar nada de storage — el
+nombre del bucket se quedó corto, pero renombrarlo rompería las URLs ya
+compartidas.
 
 Realtime está habilitado en `eventos` y `event_attendees`; `App.tsx` se suscribe a
 ambas. Alta y edición además aplican el cambio de forma optimista con `upsertEvent`,
@@ -169,8 +201,13 @@ que deduplica por id — así la app no depende de que el canal esté vivo.
 > corrieron a mano en el SQL Editor. `migration.sql` por sí solo **no** reproduce la
 > base actual: le faltan las columnas de `fix-attendees-columns.sql`, la policy de
 > `fix-profiles-insert.sql` y los `GRANT` de `fix-grants.sql` (sin esos GRANT, RLS no
-> deja hacer nada). Para levantar un proyecto nuevo hay que correr los seis archivos
-> en orden. Consolidarlos en un solo `schema.sql` idempotente es tarea pendiente.
+> deja hacer nada) y las columnas GPX de `add-gpx.sql`. Para levantar un proyecto
+> nuevo hay que correr los siete archivos en orden. Consolidarlos en un solo
+> `schema.sql` idempotente es tarea pendiente.
+>
+> Ojo con el orden al desplegar: el insert de `EventModal` manda `gpx_url` y
+> `gpx_track` siempre, así que el SQL tiene que correrse **antes** de que el
+> código llegue a producción o el alta de eventos falla.
 
 ## Paleta de colores
 | Uso | Hex |
@@ -209,10 +246,12 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
   muestra el logo del equipo dentro de un pentágono. (El formulario de equipo no tuvo
   imagen entre `dd6c9e1` y este cambio; se reactivó a propósito.)
 - El enlace al post original sigue siendo solo de comunidad.
+- El **GPX sí es para los dos tipos**: una carrera de comunidad también tiene ruta,
+  y el archivo vale igual venga de donde venga.
 - La asistencia va ligada a la cuenta del usuario, no a texto libre.
-- El cartel compartible **no lleva enlace ni QR** por ahora: no hay hosting estable y
-  la app pide cuenta, así que un QR llevaría a un muro de login. Se agrega cuando se
-  resuelva si el calendario se ve sin cuenta.
+- El cartel compartible **no lleva enlace ni QR** por ahora: la app pide cuenta, así
+  que un QR llevaría a un muro de login. Ya hay hosting, así que lo único que falta
+  para agregarlo es resolver si el calendario se ve sin cuenta.
 - Compartir el cartel lo puede hacer cualquiera, no solo quien creó el evento.
 - Las **insignias se asignan a mano** y la app no las muestra. El set es de 10 y
   está cerrado: no agregar más sin pedirlo. Los tres metales son bronce, plata y
@@ -234,15 +273,24 @@ que sigue.
    inline a clases de Tailwind o si se quitan del CSS. Mientras tanto, no mezclar.
 5. **`event_attendees.display_name` está desnormalizado** y no se actualiza si el
    usuario cambia su nombre en `profiles`.
-6. **No se puede quitar una imagen ya subida**, solo reemplazarla por otra.
+6. **No se puede quitar una imagen ya subida**, solo reemplazarla por otra. Lo
+   mismo con el GPX.
+7. **`App.tsx` trae `gpx_track` de todos los eventos** con su `select("*")`. Son
+   ~3 kB por evento con ruta; con muchos eventos habrá que pasar a una lista
+   explícita de columnas y cargar la traza solo al abrir el detalle.
+
+## Despliegue
+**Vercel está conectado al repo desde su panel**, no por archivos: no hay
+`vercel.json` ni workflow en `.github/`, así que buscar la configuración en el
+repo no da nada. Un push a `main` despliega solo. Las migraciones **no** van
+incluidas: el `.sql` se corre a mano en el SQL Editor y tiene que ir antes del
+push cuando el código nuevo depende de columnas nuevas.
 
 ## Pendientes de producto
-1. **Hosting** para que el enlace sea estable y compartible en WhatsApp (Vercel o
-   Netlify son las opciones naturales).
-2. **Decidir si el calendario se ve sin cuenta.** Hoy la RLS permite lectura anónima,
+1. **Decidir si el calendario se ve sin cuenta.** Hoy la RLS permite lectura anónima,
    pero `App.tsx` bloquea todo detrás del login: el enlace compartido por WhatsApp
    pide crear cuenta, justo lo contrario del objetivo del proyecto.
-3. Editar el nombre desde el perfil y recuperación de contraseña — ninguno existe.
+2. Editar el nombre desde el perfil y recuperación de contraseña — ninguno existe.
 
 ## Contexto del autor
 Proyecto personal/de equipo en México (Puebla), fuera del trabajo de FactoR[i]zando

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Search, Navigation, MapPin } from "lucide-react";
 import type L from "leaflet";
+import { getTileLayer } from "../lib/tiles";
 
 const DEFAULT_LAT = 18.884052;
 const DEFAULT_LNG = -97.7283491;
@@ -20,21 +21,6 @@ function parseDMS(input: string): { lat: number; lng: number } | null {
   if (latH.toUpperCase() === "S") lat = -lat;
   if (lngH.toUpperCase() === "W") lng = -lng;
   return { lat, lng };
-}
-
-const STADIA_KEY = import.meta.env.VITE_STADIA_API_KEY as string | undefined;
-
-function getTileLayer(L: typeof import("leaflet")) {
-  if (STADIA_KEY) {
-    return L.tileLayer(
-      `https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key=${STADIA_KEY}`,
-      { attribution: "&copy; OpenStreetMap, &copy; Stadia Maps", maxZoom: 20 }
-    );
-  }
-  return L.tileLayer(
-    "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    { attribution: "&copy; OpenStreetMap, &copy; CARTO", maxZoom: 19, subdomains: "abcd" }
-  );
 }
 
 function parseCoords(input: string): { lat: number; lng: number } | null {

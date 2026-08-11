@@ -79,3 +79,42 @@ export async function uploadEventImage(
   const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
   return { url: data.publicUrl };
 }
+
+// Un GPX de una rodada larga grabado a 1 Hz ronda 1-2 MB de XML; 10 MB deja
+// margen de sobra y ataja el caso de que alguien elija el archivo equivocado.
+const MAX_GPX_SIZE = 10 * 1024 * 1024;
+
+// Sin comprimir ni tocar: el archivo tiene que llegar intacto al ciclocomputador
+// de quien lo descargue. Lo que se dibuja en la app sale de `gpx_track`, que se
+// calcula aparte en lib/gpx.ts.
+export async function uploadEventGpx(
+  file: File,
+  eventId: string
+): Promise<UploadResult> {
+  if (file.size > MAX_GPX_SIZE) {
+    return { error: "El archivo GPX es demasiado pesado (mas de 10 MB)." };
+  }
+
+  const { error } = await supabase.storage
+    .from(BUCKET)
+    .upload(`${eventId}.gpx`, file, {
+      upsert: true,
+      contentType: "application/gpx+xml",
+    });
+
+  if (error) {
+    return { error: `No se pudo subir la ruta: ${error.message}` };
+  }
+
+  const { data } = supabase.storage.from(BUCKET).getPublicUrl(`${eventId}.gpx`);
+  return { url: data.publicUrl };
+}
+
+// El atributo `download` de un <a> lo ignora el navegador cuando el archivo es
+// de otro origen, y Storage lo es: sin esto el .gpx se abre como XML en una
+// pestana nueva en vez de descargarse. `?download=` hace que Storage mande el
+// Content-Disposition: attachment.
+export function gpxDownloadUrl(gpxUrl: string, title: string): string {
+  const name = title.trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-") || "ruta";
+  return `${gpxUrl}?download=${encodeURIComponent(`${name}.gpx`)}`;
+}

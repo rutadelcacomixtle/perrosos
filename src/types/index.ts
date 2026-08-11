@@ -1,6 +1,11 @@
 export type EventType = "comunidad" | "equipo";
 export type Difficulty = "Facil" | "Moderada" | "Dificil";
 
+/** Un punto de la ruta: `[lat, lng, altitud en metros]`. */
+export type GpxPoint = [number, number, number];
+/** Ruta remuestreada a ~120 puntos. El .gpx completo vive en `gpx_url`. */
+export type GpxTrack = GpxPoint[];
+
 export interface Profile {
   id: string;
   display_name: string | null;
@@ -19,6 +24,8 @@ export interface Event {
   place_lng: number | null;
   time: string | null;
   image_url: string | null;
+  gpx_url: string | null;
+  gpx_track: GpxTrack | null;
   source_url: string | null;
   distance: string | null;
   elevation: string | null;

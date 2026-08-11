@@ -12,14 +12,18 @@ import {
   Save,
   Check,
   Share2,
+  Route,
+  Download,
 } from "lucide-react";
 import { SharePoster } from "./SharePoster";
 import { supabase } from "../lib/supabase";
-import { uploadEventImage } from "../lib/upload";
+import { uploadEventImage, uploadEventGpx, gpxDownloadUrl } from "../lib/upload";
+import { parseGpxFile } from "../lib/gpx";
 import { formatLongDate, formatTime12 } from "../lib/format";
 import { MapPicker } from "./MapPicker";
+import { RouteMap } from "./RouteMap";
 import { TipoBadge } from "./EventCard";
-import type { EventWithAttendees, Event } from "../types";
+import type { EventWithAttendees, Event, GpxTrack } from "../types";
 import type { User } from "@supabase/supabase-js";
 
 const DIFICULTADES = ["Facil", "Moderada", "Dificil"] as const;
@@ -44,7 +48,9 @@ export function EventDetail({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [gpxError, setGpxError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const gpxRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState(event.title);
   const [type, setType] = useState(event.type);
@@ -58,6 +64,11 @@ export function EventDetail({
   const [sourceUrl, setSourceUrl] = useState(event.source_url || "");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageUrl, setImageUrl] = useState(event.image_url);
+  const [gpxFile, setGpxFile] = useState<File | null>(null);
+  const [gpxName, setGpxName] = useState<string | null>(
+    event.gpx_url ? "Ruta cargada" : null
+  );
+  const [gpxTrack, setGpxTrack] = useState<GpxTrack | null>(event.gpx_track);
   const [localAttendees, setLocalAttendees] = useState(event.attendees);
 
   const accent = event.type === "equipo" ? "#80C6FF" : "#F3443F";
@@ -104,6 +115,24 @@ export function EventDetail({
     setImageFile(file);
   }
 
+  async function handleGpx(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setGpxError(null);
+
+    const result = await parseGpxFile(file);
+    if ("error" in result) {
+      setGpxError(result.error);
+      return;
+    }
+
+    setGpxFile(file);
+    setGpxName(file.name);
+    setGpxTrack(result.track);
+    setDistance(String(result.distanceKm));
+    if (result.elevationGain != null) setElevation(String(result.elevationGain));
+  }
+
   async function handleSave() {
     if (!title.trim()) return;
     setSaving(true);
@@ -121,6 +150,9 @@ export function EventDetail({
       elevation: type === "equipo" ? elevation || null : null,
       difficulty: type === "equipo" ? difficulty : null,
     };
+
+    // Solo si se eligio un GPX nuevo: si no, se deja la traza que ya estaba.
+    if (gpxFile) updates.gpx_track = gpxTrack;
 
     const { data: updated, error: updateError } = await supabase
       .from("eventos")
@@ -157,6 +189,21 @@ export function EventDetail({
         .update({ image_url: result.url })
         .eq("id", event.id);
       saved = { ...saved, image_url: result.url };
+    }
+
+    if (gpxFile) {
+      const result = await uploadEventGpx(gpxFile, event.id);
+      if ("error" in result) {
+        setError(`${result.error} El resto de los cambios si se guardaron.`);
+        setSaving(false);
+        onSaved(saved);
+        return;
+      }
+      await supabase
+        .from("eventos")
+        .update({ gpx_url: result.url })
+        .eq("id", event.id);
+      saved = { ...saved, gpx_url: result.url };
     }
 
     setSaving(false);
@@ -437,6 +484,43 @@ export function EventDetail({
               className="hidden"
             />
 
+            <div>
+              <button
+                onClick={() => gpxRef.current?.click()}
+                style={{
+                  background: "#1D1F23",
+                  border: `1px dashed ${gpxTrack ? "#80C6FF" : "#454B52"}`,
+                }}
+                className="rounded-md px-3 py-3 text-sm flex items-center justify-center gap-2 cursor-pointer w-full"
+              >
+                <Route size={16} color={gpxTrack ? "#80C6FF" : "#9BA3AC"} />
+                <span
+                  className="truncate"
+                  style={{ color: gpxTrack ? "#80C6FF" : "#9BA3AC" }}
+                >
+                  {gpxName ?? "Subir ruta (.gpx)"}
+                </span>
+              </button>
+              {gpxError ? (
+                <p className="text-xs mt-1.5" style={{ color: "#ff6b6b" }}>
+                  {gpxError}
+                </p>
+              ) : (
+                gpxFile && (
+                  <p className="text-xs mt-1.5" style={{ color: "#6B747C" }}>
+                    Distancia y desnivel se llenaron desde la ruta.
+                  </p>
+                )
+              )}
+            </div>
+            <input
+              ref={gpxRef}
+              type="file"
+              accept=".gpx,application/gpx+xml"
+              onChange={handleGpx}
+              className="hidden"
+            />
+
             {errorBanner}
 
             <div className="flex gap-2">
@@ -552,6 +636,25 @@ export function EventDetail({
                 </a>
               )}
             </div>
+
+            {event.gpx_track && event.gpx_track.length > 1 && (
+              <div className="flex flex-col gap-2">
+                <RouteMap track={event.gpx_track} accent={accent} />
+                {event.gpx_url && (
+                  <a
+                    href={gpxDownloadUrl(event.gpx_url, event.title)}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm cursor-pointer"
+                    style={{
+                      background: "#1D1F23",
+                      border: "1px solid #24272B",
+                      color: "#80C6FF",
+                    }}
+                  >
+                    <Download size={14} /> Descargar ruta (.gpx)
+                  </a>
+                )}
+              </div>
+            )}
 
             <button
               onClick={toggleAttend}

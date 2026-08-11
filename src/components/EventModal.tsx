@@ -1,10 +1,11 @@
 import { useState, useRef } from "react";
-import { Plus, X, Image as ImageIcon, Users } from "lucide-react";
+import { Plus, X, Image as ImageIcon, Users, Route } from "lucide-react";
 import { MapPicker } from "./MapPicker";
 import { Sticker, TipoBadge } from "./EventCard";
 import { supabase } from "../lib/supabase";
-import { uploadEventImage } from "../lib/upload";
-import type { EventWithAttendees, EventType, Event } from "../types";
+import { uploadEventImage, uploadEventGpx } from "../lib/upload";
+import { parseGpxFile } from "../lib/gpx";
+import type { EventWithAttendees, EventType, Event, GpxTrack } from "../types";
 
 const DIFICULTADES = ["Facil", "Moderada", "Dificil"] as const;
 
@@ -24,6 +25,9 @@ interface FormState {
   time: string;
   imageFile: File | null;
   imageUrl: string | null;
+  gpxFile: File | null;
+  gpxName: string | null;
+  gpxTrack: GpxTrack | null;
   sourceUrl: string;
   distance: string;
   elevation: string;
@@ -39,6 +43,9 @@ const EMPTY_FORM: FormState = {
   time: "",
   imageFile: null,
   imageUrl: null,
+  gpxFile: null,
+  gpxName: null,
+  gpxTrack: null,
   sourceUrl: "",
   distance: "",
   elevation: "",
@@ -54,7 +61,9 @@ export function EventModal({
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [gpxError, setGpxError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const gpxRef = useRef<HTMLInputElement>(null);
 
   function updateForm<K extends keyof FormState>(
     key: K,
@@ -71,6 +80,30 @@ export function EventModal({
       updateForm("imageUrl", reader.result as string);
     reader.readAsDataURL(file);
     updateForm("imageFile", file);
+  }
+
+  async function handleGpx(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setGpxError(null);
+
+    const result = await parseGpxFile(file);
+    if ("error" in result) {
+      setGpxError(result.error);
+      return;
+    }
+
+    // Distancia y desnivel se rellenan pero quedan editables: un GPX planeado a
+    // mano suele traer ruido, y el organizador puede querer redondear.
+    setForm((f) => ({
+      ...f,
+      gpxFile: file,
+      gpxName: file.name,
+      gpxTrack: result.track,
+      distance: String(result.distanceKm),
+      elevation:
+        result.elevationGain != null ? String(result.elevationGain) : f.elevation,
+    }));
   }
 
   async function saveEvent() {
@@ -108,6 +141,10 @@ export function EventModal({
       place_lng: form.placeLng,
       time: form.time || null,
       image_url: null as string | null,
+      // La traza va en el insert porque ya esta parseada; el .gpx completo se
+      // sube despues, cuando el evento tiene id.
+      gpx_url: null as string | null,
+      gpx_track: form.gpxTrack,
       source_url: form.sourceUrl.trim() || null,
       distance: form.type === "equipo" ? form.distance || null : null,
       elevation: form.type === "equipo" ? form.elevation || null : null,
@@ -145,6 +182,24 @@ export function EventModal({
         .update({ image_url: result.url })
         .eq("id", saved.id);
       saved = { ...saved, image_url: result.url };
+    }
+
+    if (form.gpxFile) {
+      const result = await uploadEventGpx(form.gpxFile, saved.id);
+      if ("error" in result) {
+        // Mismo criterio que con la imagen: el evento ya existe y la traza ya
+        // quedo guardada, asi que el mapa y el cartel funcionan; lo unico que
+        // falta es el archivo para descargar.
+        setSaveError(`${result.error} El evento se guardo sin el archivo GPX.`);
+        setSaving(false);
+        onSaved(saved);
+        return;
+      }
+      await supabase
+        .from("eventos")
+        .update({ gpx_url: result.url })
+        .eq("id", saved.id);
+      saved = { ...saved, gpx_url: result.url };
     }
 
     setSaving(false);
@@ -395,6 +450,43 @@ export function EventModal({
             type="file"
             accept="image/*"
             onChange={handleImage}
+            className="hidden"
+          />
+
+          <div>
+            <button
+              onClick={() => gpxRef.current?.click()}
+              style={{
+                background: "#1D1F23",
+                border: `1px dashed ${form.gpxTrack ? "#80C6FF" : "#454B52"}`,
+              }}
+              className="rounded-md px-3 py-3 text-sm flex items-center justify-center gap-2 cursor-pointer w-full"
+            >
+              <Route size={16} color={form.gpxTrack ? "#80C6FF" : "#9BA3AC"} />
+              <span
+                className="truncate"
+                style={{ color: form.gpxTrack ? "#80C6FF" : "#9BA3AC" }}
+              >
+                {form.gpxName ?? "Subir ruta (.gpx)"}
+              </span>
+            </button>
+            {gpxError ? (
+              <p className="text-xs mt-1.5" style={{ color: "#ff6b6b" }}>
+                {gpxError}
+              </p>
+            ) : (
+              <p className="text-xs mt-1.5" style={{ color: "#6B747C" }}>
+                {form.gpxTrack
+                  ? "Distancia y desnivel se llenaron desde la ruta."
+                  : "Opcional. Se puede cargar en Garmin, Wahoo o Strava."}
+              </p>
+            )}
+          </div>
+          <input
+            ref={gpxRef}
+            type="file"
+            accept=".gpx,application/gpx+xml"
+            onChange={handleGpx}
             className="hidden"
           />
 

@@ -10,8 +10,9 @@
 // panel se mide primero y el marco de la imagen se queda con el espacio que
 // sobra, para que los dos formatos se adapten solos y el texto nunca se salga.
 
-import type { EventWithAttendees } from "../types";
+import type { EventWithAttendees, GpxTrack } from "../types";
 import { formatLongDate, formatTime12 } from "./format";
+import { hasElevation } from "./gpx";
 
 export type PosterFormat = "story" | "square";
 
@@ -64,8 +65,8 @@ const METRICS: Record<PosterFormat, Metrics> = {
   },
 };
 
-// Perfil de elevacion para las rodadas de equipo sin imagen. Coordenadas
-// normalizadas (x de 0 a 1, y de 0 arriba a 1 abajo).
+// Perfil decorativo, para cuando no hay GPX. Coordenadas normalizadas
+// (x de 0 a 1, y de 0 arriba a 1 abajo).
 const ELEVATION: Array<[number, number]> = [
   [0, 0.78], [0.06, 0.74], [0.12, 0.56], [0.18, 0.70], [0.26, 0.40],
   [0.33, 0.60], [0.40, 0.31], [0.47, 0.52], [0.55, 0.16], [0.62, 0.46],
@@ -196,10 +197,36 @@ function drawDivider(
   ctx.restore();
 }
 
-// Grafico de perfil de elevacion, para rodadas de equipo sin imagen.
+// Convierte las altitudes del GPX a las mismas coordenadas normalizadas que
+// usa ELEVATION. El perfil se estira siempre a todo el alto util: lo que
+// interesa es la forma de la ruta, no comparar dos rodadas entre si.
+function profileFromTrack(track: GpxTrack): Array<[number, number]> | null {
+  if (!hasElevation(track)) return null;
+
+  const eles = track.map((p) => p[2]);
+  const min = Math.min(...eles);
+  const max = Math.max(...eles);
+  const range = max - min;
+  if (range <= 0) return null;
+
+  // Un perfil de 120 puntos a 6 px de grosor se ve como una mancha; 48 conserva
+  // los puertos y las bajadas y deja la linea limpia.
+  const target = Math.min(48, eles.length);
+  return Array.from({ length: target }, (_, i) => {
+    const idx = Math.round((i * (eles.length - 1)) / (target - 1));
+    const t = i / (target - 1);
+    // 0.12 y 0.88 dejan aire arriba y abajo para que la linea no toque el marco.
+    return [t, 0.88 - ((eles[idx]! - min) / range) * 0.76] as [number, number];
+  });
+}
+
+// Grafico de perfil de elevacion, para rodadas sin imagen. Con GPX es el perfil
+// real de la ruta; sin el, el trazo decorativo de siempre.
 function drawElevationProfile(
-  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, accent: string
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
+  accent: string, track: GpxTrack | null
 ) {
+  const profile = (track && profileFromTrack(track)) || ELEVATION;
   ctx.save();
   roundRect(ctx, x, y, w, h, 24);
   ctx.clip();
@@ -220,7 +247,7 @@ function drawElevationProfile(
 
   ctx.beginPath();
   ctx.moveTo(px(0), py(1));
-  for (const [tx, ty] of ELEVATION) ctx.lineTo(px(tx), py(ty));
+  for (const [tx, ty] of profile) ctx.lineTo(px(tx), py(ty));
   ctx.lineTo(px(1), py(1));
   ctx.closePath();
 
@@ -231,7 +258,7 @@ function drawElevationProfile(
   ctx.fill();
 
   ctx.beginPath();
-  ELEVATION.forEach(([tx, ty], i) => {
+  profile.forEach(([tx, ty], i) => {
     if (i === 0) ctx.moveTo(px(tx), py(ty));
     else ctx.lineTo(px(tx), py(ty));
   });
@@ -351,7 +378,7 @@ export async function renderPoster(
     ctx.drawImage(photo, frameX, frameY, frameW, frameH);
     ctx.restore();
   } else {
-    drawElevationProfile(ctx, frameX, frameY, frameW, frameH, accent);
+    drawElevationProfile(ctx, frameX, frameY, frameW, frameH, accent, event.gpx_track);
   }
 
   ctx.strokeStyle = photo ? BORDER_STRONG : BORDER;
