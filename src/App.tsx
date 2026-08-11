@@ -10,9 +10,15 @@ import { Sticker, TipoBadge } from "./components/EventCard";
 import { EventModal } from "./components/EventModal";
 import { EventDetail } from "./components/EventDetail";
 import { ProfileScreen } from "./components/ProfileScreen";
+import { BadgeStudio } from "./components/BadgeStudio";
 import type { EventWithAttendees, Event } from "./types";
 
 const INITIAL_VISIBLE = 3;
+
+// El generador de insignias no cuelga de ninguna parte de la interfaz: es una
+// herramienta de administrador, no una funcion de la app. Se abre escribiendo
+// la ruta a mano.
+const STUDIO_HASH = "#insignias";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -24,6 +30,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showExitToast, setShowExitToast] = useState(false);
+  const [hash, setHash] = useState(() => window.location.hash);
   const backSwipeCountRef = useRef(0);
   const backSwipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateRef = useRef({ selectedEvent, showProfile, modalDate });
@@ -74,6 +81,12 @@ export default function App() {
     return () => window.removeEventListener("popstate", onPopState);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  useEffect(() => {
+    const onHash = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -242,6 +255,19 @@ export default function App() {
   const dayEventsForModal = modalDate
     ? events.filter((e) => e.date === modalDate)
     : [];
+
+  // Va antes del muro de login: el generador solo dibuja, no lee nada de
+  // Supabase, y asi se puede usar sin iniciar sesion.
+  if (hash === STUDIO_HASH) {
+    return (
+      <BadgeStudio
+        onClose={() => {
+          history.replaceState(null, "", location.pathname + location.search);
+          setHash("");
+        }}
+      />
+    );
+  }
 
   if (!user) {
     return <AuthScreen />;

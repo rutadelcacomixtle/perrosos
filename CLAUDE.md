@@ -36,8 +36,12 @@ src/
   lib/upload.ts         compresión y subida de imágenes a Storage
   lib/format.ts         todayKey, formatLongDate, formatTime12
   lib/poster.ts         dibuja el cartel compartible en un canvas
+  lib/badges/catalog.ts catálogo declarativo de insignias y metales
+  lib/badges/paw.ts     pata de oso y símbolos, dibujados en canvas
+  lib/badges/render.ts  compone el sticker 512×512 y lo exporta a WebP
   types/index.ts        Event, EventAttendee, EventWithAttendees, Profile
   components/
+    BadgeStudio.tsx     generador de insignias (ruta #insignias)
     AuthScreen.tsx      login / registro
     Header.tsx          logo, título, avatar + ElevationDivider
     Calendar.tsx        grid mensual, swipe para cambiar de mes
@@ -106,6 +110,39 @@ cartel con `lib/poster.ts` y lo manda a la hoja nativa de compartir
   cartel se dibuja **antes** de que el usuario toque "Compartir", porque iOS exige que
   el gesto siga vivo al llamar a `navigator.share`.
 
+### Sistema de insignias
+Insignias tipo videojuego para el equipo. **Se reparten a mano**: la app no calcula
+progreso ni muestra insignias a nadie. El generador dibuja los stickers, el
+administrador los descarga y los manda por WhatsApp.
+
+Eso es una decisión, no una etapa a medias. Repartir a mano evita el problema que
+bloqueaba el cálculo automático: `event_attendees` guarda intención ("Asistiré"),
+no asistencia real, así que la base no sabe quién fue de verdad a una rodada.
+
+- **Se llega por la ruta `#insignias`**, que no cuelga de ningún botón de la
+  interfaz. Se resuelve en `App.tsx` **antes** del muro de login, porque el
+  generador no lee nada de Supabase.
+- **`catalog.ts` es la única fuente de verdad**: 10 insignias × sus niveles = 26
+  stickers. Agregar una es agregar una entrada al arreglo (y un símbolo en
+  `paw.ts` si hace falta uno nuevo). `threshold` documenta la regla aunque hoy
+  nada la evalúe; si algún día se automatiza, el umbral ya vive en un solo lugar.
+- **Todas comparten la pata de oso**; lo único que cambia entre niveles es el
+  relleno. Se rellena por piezas completas (nada → almohadilla → todo) en vez de
+  recortar a la mitad con una línea: partir los dedos por la mitad se lee como un
+  error de dibujo.
+- **Lo que distingue una insignia de otra es el símbolo dentro de la almohadilla**
+  más el nombre impreso. Sin el símbolo las diez se verían idénticas.
+- **Formato: WebP 512×512 transparente**, que es lo que pide WhatsApp para
+  stickers. Pesan ~16 kB contra un límite de 100 kB. Safari viejo no codifica WebP
+  y devuelve PNG; `badgeToBlob` lo detecta y la interfaz lo avisa en vez de
+  entregar un archivo que WhatsApp va a rechazar.
+- Igual que el cartel: se dibuja a mano en canvas, hay que esperar
+  `document.fonts.load()` o sale en Arial, y el sticker se dibuja **antes** de
+  tocar "Compartir" porque iOS exige que el gesto siga vivo.
+- **Al descargar, no revocar el object URL en la misma línea que el `click()`**:
+  cancela la descarga cuando el navegador todavía no la empezó, y con las 26
+  seguidas pasa siempre. El enlace además tiene que estar en el documento.
+
 ### Variables de entorno
 `.env` (ignorado por git, ver `.env.example`):
 `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_STADIA_API_KEY`.
@@ -151,6 +188,9 @@ que deduplica por id — así la app no depende de que el canal esté vivo.
 | Texto muy apagado | `#454B52` |
 | Resalte "hoy" en calendario | `#182530` |
 | Botón deshabilitado | `#2A2D31` |
+| **Insignia bronce** | `#B87333` |
+| **Insignia plata** | `#C0C0C0` |
+| **Insignia oro** | `#F5C842` |
 
 Extras: degradado rojo `linear-gradient(135deg, #F3443F, #c23a35)` para avatares y
 el botón de login; banner de error `#2a1a1a` / `#ff6b6b`; banner de éxito
@@ -174,6 +214,9 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
   la app pide cuenta, así que un QR llevaría a un muro de login. Se agrega cuando se
   resuelva si el calendario se ve sin cuenta.
 - Compartir el cartel lo puede hacer cualquiera, no solo quien creó el evento.
+- Las **insignias se asignan a mano** y la app no las muestra. El set es de 10 y
+  está cerrado: no agregar más sin pedirlo. Los tres metales son bronce, plata y
+  oro; los dos niveles únicos son Osezno (bronce) y Alfa de la Manada (oro).
 
 ## Problemas conocidos pendientes
 Revisión completa hecha el 2026-08-04; se corrigió todo lo que salió de ella salvo lo
