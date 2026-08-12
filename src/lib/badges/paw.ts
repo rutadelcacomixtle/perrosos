@@ -305,6 +305,96 @@ const GLYPHS: Record<GlyphId, GlyphFn> = {
     ]);
     bar(ctx, -0.46, 0.22, 0.92, 0.16);
   },
+
+  // Colmillo: hombros redondeados arriba y punta desviada a un lado. Sin los
+  // hombros y sin esa desviacion se lee como un triangulo invertido, no como un
+  // diente; a tamano de sticker una curva suave no se nota.
+  colmillo: (ctx) => {
+    ctx.beginPath();
+    ctx.moveTo(-0.28, -0.28);
+    ctx.quadraticCurveTo(-0.30, -0.44, -0.10, -0.44);
+    ctx.lineTo(0.12, -0.44);
+    ctx.quadraticCurveTo(0.31, -0.44, 0.28, -0.24);
+    ctx.quadraticCurveTo(0.23, 0.12, 0.03, 0.45);
+    ctx.quadraticCurveTo(-0.05, 0.06, -0.28, -0.28);
+    ctx.closePath();
+    ctx.fill();
+  },
+
+  // Corona de laurel: dos ramas en U, abiertas arriba, con las hojas hacia
+  // afuera. La version cerrada en anillo con las hojas hacia dentro se leia como
+  // un engranaje.
+  laurel: (ctx) => {
+    // El simbolo vive en una caja de 1x1 centrada en el origen: con radio 0.38 y
+    // hojas de 0.15 las de arriba se salian y en el sticker quedaban recortadas.
+    const R = 0.34;
+    const cy = 0.0;
+    ctx.lineWidth = 0.09;
+    ctx.lineCap = "round";
+
+    // Rama derecha: de arriba-derecha bajando hasta el fondo. Izquierda espejo.
+    ctx.beginPath();
+    ctx.arc(0, cy, R, -Math.PI / 3, Math.PI / 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, cy, R, Math.PI / 2, Math.PI * (4 / 3));
+    ctx.stroke();
+
+    // Hojas: salen de la rama hacia afuera y apuntando hacia arriba, que es como
+    // crecen en un laurel de verdad.
+    // Las hojas se reparten por la mitad de arriba de cada rama. Bajandolas mas
+    // quedaban dos asomando por el fondo que parecian patas.
+    for (const base of [-Math.PI / 2.8, -Math.PI / 6, Math.PI / 12]) {
+      for (const dir of [1, -1]) {
+        const a = dir === 1 ? base : Math.PI - base;
+        const x = Math.cos(a) * R;
+        const y = Math.sin(a) * R + cy;
+        line(ctx, x, y, x + Math.cos(a) * 0.12, y + Math.sin(a) * 0.12 - 0.05, 0.07);
+      }
+    }
+  },
+
+  // Luna menguante: el circulo grande menos otro desplazado.
+  luna: (ctx) => {
+    ctx.beginPath();
+    ctx.arc(0.04, 0, 0.42, Math.PI * 0.32, Math.PI * 1.68);
+    ctx.arc(0.22, 0, 0.36, Math.PI * 1.68, Math.PI * 0.32, true);
+    ctx.closePath();
+    ctx.fill();
+  },
+
+  corazon: (ctx) => {
+    ctx.beginPath();
+    ctx.moveTo(0, 0.42);
+    ctx.bezierCurveTo(-0.58, 0.02, -0.34, -0.44, 0, -0.16);
+    ctx.bezierCurveTo(0.34, -0.44, 0.58, 0.02, 0, 0.42);
+    ctx.closePath();
+    ctx.fill();
+  },
+
+  estrella: (ctx) => {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 0.46 : 0.19;
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    poly(ctx, pts);
+  },
+
+  // Camara: cuerpo y objetivo a trazo, para que el lente se lea como hueco.
+  // Relleno seria una mancha, porque el simbolo va en un solo color.
+  camara: (ctx) => {
+    ctx.lineWidth = 0.09;
+    ctx.lineJoin = "round";
+    bar(ctx, -0.16, -0.42, 0.3, 0.12);
+    ctx.beginPath();
+    ctx.rect(-0.46, -0.3, 0.92, 0.62);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0.01, 0.17, 0, Math.PI * 2);
+    ctx.stroke();
+  },
 };
 
 /** Dibuja el simbolo de la insignia centrado en (cx, cy) con lado `size`. */

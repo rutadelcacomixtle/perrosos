@@ -238,7 +238,7 @@ no asistencia real, así que la base no sabe quién fue de verdad a una rodada.
 - **Se llega por la ruta `#insignias`**, que no cuelga de ningún botón de la
   interfaz. Se resuelve en `App.tsx` **antes** del muro de login, porque el
   generador no lee nada de Supabase.
-- **`catalog.ts` es la única fuente de verdad**: 10 insignias × sus niveles = 26
+- **`catalog.ts` es la única fuente de verdad**: 16 insignias × sus niveles = 34
   stickers. Agregar una es agregar una entrada al arreglo (y un símbolo en
   `paw.ts` si hace falta uno nuevo). `threshold` documenta la regla aunque hoy
   nada la evalúe; si algún día se automatiza, el umbral ya vive en un solo lugar.
@@ -247,7 +247,16 @@ no asistencia real, así que la base no sabe quién fue de verdad a una rodada.
   recortar a la mitad con una línea: partir los dedos por la mitad se lee como un
   error de dibujo.
 - **Lo que distingue una insignia de otra es el símbolo dentro de la almohadilla**
-  más el nombre impreso. Sin el símbolo las diez se verían idénticas.
+  más el nombre impreso. Sin el símbolo se verían todas idénticas, así que cada
+  insignia tiene el suyo y no se repiten.
+- **Los símbolos viven en una caja de 1×1 centrada en el origen** (coordenadas de
+  −0.5 a 0.5) y el renderizador escala. Salirse de esa caja no da error: el
+  símbolo se recorta en el sticker. Pasó con el laurel y solo se vio dibujándolo
+  aparte en grande.
+- **Un símbolo que en el editor parece obvio puede no leerse.** El laurel salió
+  primero como un engranaje (arcos cerrados en anillo, hojas hacia dentro) y el
+  colmillo como un triángulo plano (la curva no se nota a ese tamaño). La forma
+  barata de comprobarlo es una página suelta que llame a `drawGlyph` a 260 px.
 - **Formato: WebP 512×512 transparente**, que es lo que pide WhatsApp para
   stickers. Pesan ~16 kB contra un límite de 100 kB. Safari viejo no codifica WebP
   y devuelve PNG; `badgeToBlob` lo detecta y la interfaz lo avisa en vez de
@@ -342,9 +351,21 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
   que un QR llevaría a un muro de login. Ya hay hosting, así que lo único que falta
   para agregarlo es resolver si el calendario se ve sin cuenta.
 - Compartir el cartel lo puede hacer cualquiera, no solo quien creó el evento.
-- Las **insignias se asignan a mano** y la app no las muestra. El set es de 10 y
-  está cerrado: no agregar más sin pedirlo. Los tres metales son bronce, plata y
-  oro; los dos niveles únicos son Osezno (bronce) y Alfa de la Manada (oro).
+- Las **insignias se asignan a mano** y la app no las muestra. El set es de 16 y
+  está cerrado: no agregar más sin pedirlo.
+- **El metal dice cuánto cuesta ganarla**, no de qué va: bronce para lo que le
+  toca a cualquiera (Osezno) o para lo que no se gana (Hibernando); plata para
+  los títulos de rol (Alma, Estrella, Influencer); oro para las dos cumbres
+  (Alfa del mes, Leyenda de trayectoria).
+- **Alfa y Leyenda no son la misma insignia**: Alfa es del mes y se renueva,
+  Leyenda es de carrera y no se quita.
+- **Colmillo (Moderada) y Garra Afilada (Dificil) usan la misma escalera** 1/5/15
+  a propósito: son el escalón de en medio y el de arriba de lo mismo, y con
+  umbrales distintos no se podrían comparar.
+- **Hibernando va a contorno y en bronce**, no rellena: la pata vacía dice lo que
+  hay que decir. Rellenarla premiaría la ausencia y ponerla en oro sería una
+  burla. Es un "te extrañamos", no una regañina — si alguna vez se lee como
+  castigo, quitarla antes que suavizarla.
 
 ## Problemas conocidos pendientes
 Revisión completa hecha el 2026-08-04; se corrigió todo lo que salió de ella salvo lo

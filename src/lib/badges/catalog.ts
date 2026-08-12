@@ -29,7 +29,13 @@ export type GlyphId =
   | "grupo"
   | "osezno"
   | "garras"
-  | "corona";
+  | "corona"
+  | "colmillo"
+  | "laurel"
+  | "luna"
+  | "corazon"
+  | "estrella"
+  | "camara";
 
 export interface Metal {
   id: MetalId;
@@ -190,6 +196,20 @@ export const BADGES: BadgeDef[] = [
     ],
   },
   {
+    id: "colmillo",
+    name: "Colmillo",
+    category: "tematica",
+    criteria: "Rodadas de dificultad Moderada",
+    glyph: "colmillo",
+    // Misma escalera que Garra Afilada: son el escalon de en medio y el de
+    // arriba de lo mismo, y si contaran distinto no se podrian comparar.
+    tiers: tiers([
+      [1, "1 MODERADA"],
+      [5, "5 MODERADAS"],
+      [15, "15 MODERADAS"],
+    ]),
+  },
+  {
     id: "garra-afilada",
     name: "Garra Afilada",
     category: "tematica",
@@ -202,6 +222,43 @@ export const BADGES: BadgeDef[] = [
     ]),
   },
   {
+    id: "hibernando",
+    name: "Hibernando",
+    category: "constancia",
+    criteria: "Tres meses sin rodar con el equipo",
+    glyph: "luna",
+    // Nivel unico y a contorno a proposito: la pata vacia dice lo que hay que
+    // decir. Rellenarla premiaria la ausencia, y ponerla en oro seria una burla.
+    // Es un "te extranamos", no un castigo.
+    tiers: [
+      { metal: "bronce", fill: "contorno", threshold: 90, label: "TE EXTRANAMOS" },
+    ],
+  },
+  {
+    id: "alma",
+    name: "Alma de la Manada",
+    category: "social",
+    criteria: "Quien sostiene el animo del grupo",
+    glyph: "corazon",
+    tiers: [{ metal: "plata", fill: "completo", threshold: 1, label: "EL CORAZON" }],
+  },
+  {
+    id: "estrella",
+    name: "Estrella de la Manada",
+    category: "social",
+    criteria: "El mas conocido dentro y fuera del equipo",
+    glyph: "estrella",
+    tiers: [{ metal: "plata", fill: "completo", threshold: 1, label: "LA MAS VISTA" }],
+  },
+  {
+    id: "influencer",
+    name: "El Influencer",
+    category: "social",
+    criteria: "Quien difunde las rodadas en redes",
+    glyph: "camara",
+    tiers: [{ metal: "plata", fill: "completo", threshold: 1, label: "EN TODAS LAS FOTOS" }],
+  },
+  {
     id: "alfa",
     name: "Alfa de la Manada",
     category: "tematica",
@@ -209,6 +266,16 @@ export const BADGES: BadgeDef[] = [
     glyph: "corona",
     // Nivel unico y no acumulable: se renueva cada mes.
     tiers: [{ metal: "oro", fill: "completo", threshold: 1, label: "DEL MES" }],
+  },
+  {
+    id: "leyenda",
+    name: "Leyenda de la Manada",
+    category: "tematica",
+    criteria: "Trayectoria y nivel dentro del equipo",
+    glyph: "laurel",
+    // Distinta de Alfa a proposito: Alfa es del mes y se renueva, esta es de
+    // carrera y no se quita. Por eso las dos son oro y nivel unico.
+    tiers: [{ metal: "oro", fill: "completo", threshold: 1, label: "PARA SIEMPRE" }],
   },
 ];
 
