@@ -59,6 +59,7 @@ src/
     SharePoster.tsx     vista previa del cartel + compartir / descargar
     ProfileScreen.tsx   perfil y cerrar sesión
 supabase/*.sql          migración inicial + parches sueltos (ver abajo)
+tools/logo/             genera el logo y los iconos (ver su README)
 ```
 
 El prototipo original de un solo archivo (`rodadas-calendario.jsx`) y el componente
@@ -267,6 +268,30 @@ no asistencia real, así que la base no sabe quién fue de verdad a una rodada.
 - **Al descargar, no revocar el object URL en la misma línea que el `click()`**:
   cancela la descarga cuando el navegador todavía no la empezó, y con las 26
   seguidas pasa siempre. El enlace además tiene que estar en el documento.
+
+### El logo
+`public/perrosos-logo.svg`, `icon.svg` e `icon-maskable.svg` **se generan**, no se
+editan a mano: `python3 tools/logo/build.py`, y los PNG con inkscape (ver
+`tools/logo/README.md`). Los cuatro PNG de iconos salen de los dos SVG de icono,
+así que tocar el logo obliga a regenerarlos todos o se quedan descuadrados.
+
+El original era un autotrazado cuyas 2 285 curvas describían el ruido de la
+imagen de partida, no la forma. Está redibujado a 1 120 curvas con un 97.3 % de
+coincidencia de píxel; el 2.7 % restante es el ondulado que se quitó. A los
+tamaños que usa la app (80–110 px) no se nota — la ganancia está en los iconos a
+512, en cualquier impresión, y sobre todo en que ahora el SVG viene **partido en
+piezas con `id`** (`silueta`, `escena`, `garras`, `puntas`, `pelaje`, `hocico`,
+`ciclista`), que es lo que permite construir variantes recoloreando una parte.
+
+Dos trampas anotadas en el README de `tools/logo`, que costaron encontrar:
+
+- **El ciclista no es una pieza.** Su cuerpo rojo es el hueco que deja el borde
+  de la ventana del cojín al rodearlo; lo que hay en `ciclista` son los vacíos
+  de las ruedas y del cuadro. Tratarlos como si fueran el cuerpo lo rellena y lo
+  deja como una mancha.
+- **Un `file://` con `crossOrigin="anonymous"` no dibuja el SVG en canvas.** Da
+  lienzo vacío sin lanzar error, y parece un problema de la máscara cuando no lo
+  es. Sobre HTTP funciona; verificado que el cartel sigue saliendo bien.
 
 ### Variables de entorno
 `.env` (ignorado por git, ver `.env.example`):
