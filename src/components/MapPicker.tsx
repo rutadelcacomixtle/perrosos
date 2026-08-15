@@ -2,6 +2,12 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { Search, Navigation, MapPin } from "lucide-react";
 import type L from "leaflet";
 import { getTileLayer } from "../lib/tiles";
+import {
+  googleMapsPlaceName,
+  isGoogleMapsUrl,
+  isShortGoogleMapsUrl,
+  resolveGoogleMapsUrl,
+} from "../lib/googleMaps";
 
 const DEFAULT_LAT = 18.884052;
 const DEFAULT_LNG = -97.7283491;
@@ -40,52 +46,6 @@ function parseCoords(input: string): { lat: number; lng: number } | null {
   return null;
 }
 
-function parseGoogleMapsUrl(input: string): { lat: number; lng: number } | null {
-  const url = input.trim();
-  if (!url.includes("google.com/maps") && !url.includes("goo.gl/maps") && !url.includes("maps.app.goo.gl")) {
-    return null;
-  }
-
-  // Try direct URL patterns
-  // /maps?q=lat,lng
-  const qMatch = url.match(/[?&]q=(-?\d+\.?\d*),(-?\d+\.?\d*)/);
-  if (qMatch && qMatch[1] && qMatch[2]) {
-    return { lat: parseFloat(qMatch[1]), lng: parseFloat(qMatch[2]) };
-  }
-
-  // /maps/@lat,lng,zoomz or /maps/place/.../@lat,lng,zoomz or /maps/dir/.../@lat,lng,zoomz
-  const atMatch = url.match(/@(-?\d+\.?\d*),(-?\d+\.?\d*)/);
-  if (atMatch && atMatch[1] && atMatch[2]) {
-    return { lat: parseFloat(atMatch[1]), lng: parseFloat(atMatch[2]) };
-  }
-
-  // /maps/dir/lat,lng/lat,lng
-  const dirMatch = url.match(/\/maps\/dir\/(-?\d+\.?\d*),(-?\d+\.?\d*)/);
-  if (dirMatch && dirMatch[1] && dirMatch[2]) {
-    return { lat: parseFloat(dirMatch[1]), lng: parseFloat(dirMatch[2]) };
-  }
-
-  return null;
-}
-
-async function resolveGoogleMapsUrl(input: string): Promise<{ lat: number; lng: number } | null> {
-  const url = input.trim();
-  const isShortened = url.includes("goo.gl/maps") || url.includes("maps.app.goo.gl");
-  if (!isShortened) return parseGoogleMapsUrl(url);
-
-  // Los acortadores de Google no mandan cabeceras CORS, asi que este fetch casi
-  // siempre lanza excepcion y devolvemos null; quien llama avisa al usuario que
-  // pegue el enlace largo. Resolverlos de verdad requiere un proxy propio
-  // (una Edge Function de Supabase) — pendiente.
-  try {
-    const res = await fetch(url, { redirect: "follow" });
-    const finalUrl = res.url;
-    return parseGoogleMapsUrl(finalUrl);
-  } catch {
-    return null;
-  }
-}
-
 interface MapPickerProps {
   place: string;
   placeLat: number | null;
@@ -107,6 +67,10 @@ export function MapPicker({
   const fullMarkerRef = useRef<L.Marker | null>(null);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout>>(null);
   const reverseTimerRef = useRef<ReturnType<typeof setTimeout>>(null);
+  const linkTimerRef = useRef<ReturnType<typeof setTimeout>>(null);
+  // Resolver un enlace corto tarda; si mientras tanto el usuario escribe otra
+  // cosa, la respuesta vieja no debe pisarle lo que puso.
+  const linkRequestRef = useRef(0);
 
   const [suggestions, setSuggestions] = useState<
     Array<{ place_id: number; display_name: string; lat: string; lon: string }>
@@ -121,6 +85,7 @@ export function MapPicker({
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
       if (reverseTimerRef.current) clearTimeout(reverseTimerRef.current);
+      if (linkTimerRef.current) clearTimeout(linkTimerRef.current);
     };
   }, []);
 
@@ -292,6 +257,9 @@ export function MapPicker({
   function handleSearchInput(value: string) {
     setSearchValue(value);
     setLinkError(null);
+    if (linkTimerRef.current) clearTimeout(linkTimerRef.current);
+    // Cualquier tecla invalida la respuesta de un enlace que siga en camino.
+    linkRequestRef.current += 1;
 
     const coords = parseCoords(value);
     if (coords) {
@@ -301,23 +269,40 @@ export function MapPicker({
       return;
     }
 
-    // Try Google Maps URL (direct or shortened)
-    const isMapsUrl = value.includes("google.com/maps") || value.includes("goo.gl/maps") || value.includes("maps.app.goo.gl");
-    if (isMapsUrl) {
+    // Enlace de Google Maps, largo o corto (el corto pasa por la Edge Function).
+    if (isGoogleMapsUrl(value)) {
+      setSuggestions([]);
       setSearching(true);
-      resolveGoogleMapsUrl(value).then((coords) => {
-        if (coords) {
-          onPlaceChangeRef.current("Ubicación de Google Maps", coords.lat, coords.lng);
-          setSearchValue("Ubicación de Google Maps");
-          panMapTo(coords.lat, coords.lng);
-        } else {
+      const requestId = linkRequestRef.current;
+      // Pegar dispara un solo cambio, pero escribiendo a mano cada tecla seria
+      // una llamada a la funcion; el debounce solo afecta al enlace corto.
+      const delay = isShortGoogleMapsUrl(value) ? 400 : 0;
+      linkTimerRef.current = setTimeout(() => {
+        resolveGoogleMapsUrl(value).then((found) => {
+          if (requestId !== linkRequestRef.current) return;
+          if (found) {
+            const label = found.name ?? "Ubicación de Google Maps";
+            onPlaceChangeRef.current(label, found.lat, found.lng);
+            setSearchValue(label);
+            panMapTo(found.lat, found.lng);
+            setSearching(false);
+            return;
+          }
+          setSearching(false);
+          // Un enlace de /maps/place/ sin coordenadas si trae el nombre del
+          // lugar: buscarlo en Nominatim da algo util en vez de un callejon.
+          const name = googleMapsPlaceName(value);
+          if (name) {
+            handleSearchInput(name);
+            return;
+          }
           setLinkError(
-            "No se pudieron sacar las coordenadas de ese enlace. Abrelo en Google Maps y pega la direccion completa de la barra (la que incluye @lat,lng)."
+            isShortGoogleMapsUrl(value)
+              ? "No se pudo resolver ese enlace corto. Ábrelo en Google Maps y pega la dirección completa de la barra (la que incluye @lat,lng), o mueve el pin del mapa a mano."
+              : "No se encontraron coordenadas en ese enlace. Copia la dirección completa desde la barra de Google Maps (la que incluye @lat,lng), o mueve el pin del mapa a mano."
           );
-        }
-        setSuggestions([]);
-        setSearching(false);
-      });
+        });
+      }, delay);
       return;
     }
 

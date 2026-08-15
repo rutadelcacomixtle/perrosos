@@ -35,6 +35,7 @@ src/
   lib/supabase.ts       cliente
   lib/upload.ts         compresión y subida de imágenes a Storage
   lib/format.ts         todayKey, formatLongDate, formatTime12
+  lib/googleMaps.ts     coordenadas y nombre desde un enlace de Google Maps
   lib/poster.ts         dibuja el cartel compartible en un canvas
   lib/gpx.ts            parsea GPX, calcula distancia/desnivel y remuestrea
   lib/tiles.ts          teselas Leaflet: oscuras y Outdoors, casing y backdrop
@@ -59,6 +60,7 @@ src/
     SharePoster.tsx     vista previa del cartel + compartir / descargar
     ProfileScreen.tsx   perfil y cerrar sesión
 supabase/*.sql          migración inicial + parches sueltos (ver abajo)
+supabase/functions/     Edge Functions (resolve-maps-link)
 tools/logo/             genera el logo y los iconos (ver su README)
 ```
 
@@ -90,6 +92,35 @@ falta.
 - **Iconos**: `lucide-react`.
 - **Fuentes**: Google Fonts por `<link>` en `index.html` — Barlow Condensed (display),
   Work Sans (body), Space Mono (mono/datos).
+
+### Enlaces de Google Maps
+Pegar un enlace de Maps en el buscador del punto de reunión pone el pin. Todo el
+parseo vive en `lib/googleMaps.ts` (una sola copia de los regex) y la parte que
+necesita servidor, en la Edge Function `resolve-maps-link`.
+
+- **El orden de los patrones no es cosmético.** `!3d<lat>!4d<lng>`, dentro del
+  blob de `data=`, es el pin real; `@lat,lng` es solo el centro del mapa y en un
+  enlace de un lugar concreto puede estar a cientos de metros (medido: 280 m en
+  el Zócalo de Puebla). Por eso `@` es el último recurso, después de `!3d!4d` y
+  de los parámetros (`q`, `query`, `destination`, `daddr`, `center`, `ll`, `sll`,
+  `viewpoint`, con o sin `loc:` y con la coma escapada como `%2C`).
+- **`0,0` se descarta**: es el Golfo de Guinea, y en la práctica siempre viene de
+  un parámetro vacío, no de un lugar.
+- **Los enlaces cortos no se pueden resolver desde el navegador.** `maps.app.goo.gl`
+  no manda ninguna cabecera CORS (verificado en la respuesta cruda), así que ni el
+  redirect se sigue ni se lee el cuerpo. La Edge Function lo sigue del lado del
+  servidor y devuelve la URL final; el cliente la parsea con los mismos regex.
+- **Trampa del user agent, que es lo que costó encontrar:** con un UA de Chrome de
+  escritorio, el acortador contesta una página intersticial de Firebase que **no
+  trae las coordenadas por ningún lado**. Con cualquier otro UA (curl, móvil, o el
+  de la función) manda un 302 limpio a la URL larga. Si algún día deja de
+  funcionar, mirar esto antes que nada.
+- **El redirect sale al dominio del país** (`www.google.com.mx`), no a `google.com`:
+  tanto el filtro de hosts de la función como el del cliente aceptan los TLD por
+  país. Ese filtro además evita que la función sea un proxy abierto.
+- **El nombre del lugar sale de `/maps/place/<nombre>/`** y se usa como etiqueta del
+  punto de reunión, en vez del genérico "Ubicación de Google Maps". Si el enlace trae
+  nombre pero no coordenadas, se busca ese nombre en Nominatim en vez de fallar.
 
 ### Cartel compartible
 Desde el detalle del evento, el botón de compartir abre `SharePoster`, que dibuja un
@@ -396,21 +427,17 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
 Revisión completa hecha el 2026-08-04; se corrigió todo lo que salió de ella salvo lo
 que sigue.
 
-1. **Enlaces cortos de Google Maps** (`MapPicker.tsx`, `resolveGoogleMapsUrl`): el
-   `fetch` a `maps.app.goo.gl` lo bloquea CORS y no hay forma de resolverlo desde el
-   navegador. Hoy al menos se avisa al usuario que pegue el enlace largo; el arreglo
-   de fondo es un proxy propio (una Edge Function de Supabase que siga el redirect).
-2. **Sin ESLint**: no hay configuración, y quedan comentarios
+1. **Sin ESLint**: no hay configuración, y quedan comentarios
    `// eslint-disable-next-line react-hooks/exhaustive-deps` en `App.tsx` y
    `MapPicker.tsx` que no hacen nada hasta que se configure.
-3. **Sin tests** de ningún tipo.
-4. **Las variables de `@theme` siguen sin usarse**: decidir si se migra todo el color
+2. **Sin tests** de ningún tipo.
+3. **Las variables de `@theme` siguen sin usarse**: decidir si se migra todo el color
    inline a clases de Tailwind o si se quitan del CSS. Mientras tanto, no mezclar.
-5. **`event_attendees.display_name` está desnormalizado** y no se actualiza si el
+4. **`event_attendees.display_name` está desnormalizado** y no se actualiza si el
    usuario cambia su nombre en `profiles`.
-6. **No se puede quitar una imagen ya subida**, solo reemplazarla por otra. Lo
+5. **No se puede quitar una imagen ya subida**, solo reemplazarla por otra. Lo
    mismo con el GPX.
-7. **`App.tsx` trae `routes` completo de todos los eventos** con su `select("*")`.
+6. **`App.tsx` trae `routes` completo de todos los eventos** con su `select("*")`.
    Son ~3 kB por ruta, y una carrera con tres rutas son ~9 kB; con muchos eventos
    habrá que pasar a una lista explícita de columnas y cargar las trazas solo al
    abrir el detalle.
@@ -421,6 +448,17 @@ que sigue.
 repo no da nada. Un push a `main` despliega solo. Las migraciones **no** van
 incluidas: el `.sql` se corre a mano en el SQL Editor y tiene que ir antes del
 push cuando el código nuevo depende de columnas nuevas.
+
+Las **Edge Functions tampoco viajan con el push a Vercel**: son de Supabase y se
+despliegan aparte con el CLI, que sí se usa para esto (no para las migraciones).
+
+```
+supabase functions deploy resolve-maps-link --project-ref yqeynaclhnibouvkgpqk
+```
+
+Si `resolve-maps-link` no está desplegada, la app no se rompe: los enlaces largos
+de Google Maps siguen funcionando y los cortos muestran el mensaje de error de
+siempre.
 
 ## Pendientes de producto
 1. **Decidir si el calendario se ve sin cuenta.** Hoy la RLS permite lectura anónima,
