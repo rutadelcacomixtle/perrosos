@@ -11,6 +11,7 @@ import { EventModal } from "./components/EventModal";
 import { EventDetail } from "./components/EventDetail";
 import { ProfileScreen } from "./components/ProfileScreen";
 import { BadgeStudio } from "./components/BadgeStudio";
+import { TrainingPlan } from "./components/TrainingPlan";
 import type { EventWithAttendees, Event } from "./types";
 
 const INITIAL_VISIBLE = 3;
@@ -19,6 +20,7 @@ const INITIAL_VISIBLE = 3;
 // herramienta de administrador, no una funcion de la app. Se abre escribiendo
 // la ruta a mano.
 const STUDIO_HASH = "#insignias";
+const PLAN_HASH = "#plan";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -283,6 +285,18 @@ export default function App() {
     );
   }
 
+  if (hash === PLAN_HASH) {
+    return (
+      <TrainingPlan
+        events={events}
+        onClose={() => {
+          history.replaceState(null, "", location.pathname + location.search);
+          setHash("");
+        }}
+      />
+    );
+  }
+
   // Continua el splash del sistema (mismo fondo, mismo logo) mientras Supabase
   // dice si hay sesion. Si el token esta vencido esto dura lo que tarde el
   // refresh por red, asi que no puede quedar en blanco.
@@ -382,7 +396,13 @@ export default function App() {
       className="w-full flex justify-center"
     >
       <div className="w-full max-w-md px-4 pt-6 pb-16 font-[family-name:var(--font-body)]">
-        <Header user={user} onProfileClick={() => setShowProfile(true)} />
+        <Header
+          user={user}
+          onProfileClick={() => setShowProfile(true)}
+          onPlanClick={() => {
+            window.location.hash = PLAN_HASH;
+          }}
+        />
         <ElevationDivider />
 
         {/* Proximas rodadas */}

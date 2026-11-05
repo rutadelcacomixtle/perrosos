@@ -1,6 +1,15 @@
 import type { User } from "@supabase/supabase-js";
+import { ClipboardList } from "lucide-react";
 
-export function Header({ user, onProfileClick }: { user: User; onProfileClick: () => void }) {
+export function Header({
+  user,
+  onProfileClick,
+  onPlanClick,
+}: {
+  user: User;
+  onProfileClick: () => void;
+  onPlanClick?: () => void;
+}) {
   const name = user.user_metadata?.full_name || user.user_metadata?.name || user.email || "";
   const initial = name.charAt(0).toUpperCase();
 
@@ -23,6 +32,16 @@ export function Header({ user, onProfileClick }: { user: User; onProfileClick: (
           </p>
         </div>
       </div>
+      {onPlanClick && (
+        <button
+          onClick={onPlanClick}
+          aria-label="Plan de entrenamiento"
+          className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+          style={{ background: "#1D1F23", border: "1px solid #34383D", color: "#80C6FF" }}
+        >
+          <ClipboardList size={16} />
+        </button>
+      )}
       <button
         onClick={onProfileClick}
         className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-xs sm:text-sm font-bold cursor-pointer shrink-0"
