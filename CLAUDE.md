@@ -45,6 +45,12 @@ sumarse a ese handler** (vía `stateRef`, y `SCREEN_HASHES` si lleva hash).
 `location.hash =`**: asignarlo también dispara `popstate`, y el handler lo contaría como
 un gesto de salida.
 
+**Cada evento tiene su enlace: `/?evento=<id>`** (`lib/eventLink.ts`). La barra sigue al
+evento abierto con `replaceState`, así que copiarla o recargar funciona. Al entrar por un
+enlace se espera a los datos con el splash (`linkedEventId`) y, si el evento ya no existe,
+se avisa y queda el calendario. Va en la query porque el hash nunca llega al servidor y
+una ruta `/evento/<id>` necesitaría un rewrite en Vercel.
+
 ### Con y sin cuenta
 **El calendario se ve sin cuenta**; no hay muro de login. Un visitante ve eventos,
 detalle, rutas, cartel y plan. `AuthScreen` solo aparece al hacer algo que la necesita:
@@ -67,6 +73,7 @@ src/
   lib/supabase.ts       cliente
   lib/upload.ts         compresión y subida de imágenes a Storage
   lib/eventFiles.ts     sube imagen y GPX de un evento ya guardado (alta y edición)
+  lib/eventLink.ts      enlace propio de cada evento (?evento=<id>)
   lib/attendance.ts     confirmar y cancelar asistencia
   lib/format.ts         todayKey, formatLongDate, formatTime12
   lib/googleMaps.ts     coordenadas y nombre desde un enlace de Google Maps
@@ -167,7 +174,9 @@ necesita servidor, en la Edge Function `resolve-maps-link`.
 ### Cartel compartible
 Desde el detalle del evento, el botón de compartir abre `SharePoster`, que dibuja un
 cartel con `lib/poster.ts` y lo manda a la hoja nativa de compartir
-(`navigator.share` con archivo), con descarga como respaldo donde no exista.
+(`navigator.share` con archivo), con descarga como respaldo donde no exista. El enlace del
+evento va como `text`, no como `url`, porque junto con un archivo varias apps ignoran
+`url`. También hay un botón para copiar solo el enlace.
 
 - **Se dibuja a mano con la API de canvas**, no con `html2canvas` ni
   `html-to-image`: son ~50 kB de dependencia, soportan CSS a medias, dan resultados
@@ -476,9 +485,8 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
 - La asistencia va ligada a la cuenta del usuario, no a texto libre.
 - **El calendario se ve sin cuenta**; se pide solo para crear eventos, confirmar
   asistencia y ver los nombres de quienes van.
-- El cartel compartible **no lleva enlace ni QR** por ahora. El motivo original (llevaba
-  a un muro de login) ya no existe, así que es viable agregarlo; falta que cada evento
-  tenga su propia URL.
+- El cartel compartible **no lleva QR** por ahora; el enlace del evento se manda junto a la
+  imagen. Ya no hay nada que lo impida: el evento tiene URL y se ve sin cuenta.
 - Compartir el cartel lo puede hacer cualquiera, no solo quien creó el evento.
 - Las **insignias se asignan a mano** y la app no las muestra. El set es de 16 y
   está cerrado: no agregar más sin pedirlo.
@@ -537,8 +545,9 @@ de Google Maps siguen funcionando y los cortos muestran el mensaje de error de
 siempre.
 
 ## Pendientes de producto
-1. **Enlace propio por evento**, para compartir una rodada concreta y poder ponerle QR al
-   cartel. Hoy solo se puede compartir el calendario completo.
+1. **Vista previa del enlace en WhatsApp.** `index.html` no tiene etiquetas Open Graph, y
+   aunque las tuviera serían las mismas para todos los eventos: que salga la foto y el
+   título de cada uno necesita una función en Vercel que las genere.
 2. Editar el nombre desde el perfil y recuperación de contraseña — ninguno existe.
 
 ## Contexto del autor

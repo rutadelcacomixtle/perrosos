@@ -4,6 +4,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import { todayKey, formatLongDate, formatTime12 } from "./lib/format";
 import { setAttendance, applyAttendance } from "./lib/attendance";
+import { cleanUrl, eventIdFromUrl, syncEventUrl } from "./lib/eventLink";
 import { AuthScreen } from "./components/AuthScreen";
 import { Header, ElevationDivider } from "./components/Header";
 import { Calendar } from "./components/Calendar";
@@ -25,8 +26,6 @@ const STUDIO_HASH = "#insignias";
 const PLAN_HASH = "#plan";
 const SCREEN_HASHES = [STUDIO_HASH, PLAN_HASH];
 
-const cleanUrl = () => location.pathname + location.search;
-
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   // `user` en null es ambiguo: significa "no hay sesion" y tambien "todavia no
@@ -43,10 +42,12 @@ export default function App() {
   const [showProfile, setShowProfile] = useState(false);
   const [showAllUpcoming, setShowAllUpcoming] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<EventWithAttendees | null>(null);
+  // Evento pedido por el enlace, hasta que cargan los datos y se puede abrir.
+  const [linkedEventId, setLinkedEventId] = useState(eventIdFromUrl);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showExitToast, setShowExitToast] = useState(false);
-  const [attendError, setAttendError] = useState<string | null>(null);
+  const [alertText, setAlertText] = useState<string | null>(null);
   const attendBusyRef = useRef(false);
   const [hash, setHash] = useState(() => window.location.hash);
   const backSwipeCountRef = useRef(0);
@@ -209,6 +210,23 @@ export default function App() {
     if (authReady) fetchEvents();
   }, [authReady, fetchEvents]);
 
+  useEffect(() => {
+    if (!linkedEventId || loading || loadError) return;
+    const linked = events.find((e) => e.id === linkedEventId);
+    if (linked) setSelectedEvent(linked);
+    else setAlertText("Este evento ya no existe. Aqui esta el calendario.");
+    setLinkedEventId(null);
+  }, [linkedEventId, loading, loadError, events]);
+
+  // La barra siempre apunta al evento abierto: sirve copiarla y recargar no lo
+  // cierra. Espera a que se resuelva el enlace de entrada para no borrarlo antes.
+  const openEventId = selectedEvent?.id ?? null;
+  useEffect(() => {
+    if (authReady && !linkedEventId) syncEventUrl(openEventId);
+    // `hash` y `loginReason` van porque cerrarlos con "atras" cambia la barra
+    // aunque el evento abierto siga siendo el mismo.
+  }, [authReady, linkedEventId, openEventId, hash, loginReason]);
+
   // Alta y edicion aplican el cambio de inmediato en vez de esperar el evento de
   // realtime; si el canal se cae, el usuario igual ve lo que acaba de guardar.
   // El id se deduplica porque realtime tambien va a mandar la misma fila.
@@ -286,10 +304,10 @@ export default function App() {
   }, [upsertEvent]);
 
   useEffect(() => {
-    if (!attendError) return;
-    const timer = setTimeout(() => setAttendError(null), 4000);
+    if (!alertText) return;
+    const timer = setTimeout(() => setAlertText(null), 4000);
     return () => clearTimeout(timer);
-  }, [attendError]);
+  }, [alertText]);
 
   const upcoming = useMemo(() => {
     const now = todayKey();
@@ -346,7 +364,9 @@ export default function App() {
   // Continua el splash del sistema (mismo fondo, mismo logo) mientras Supabase
   // dice si hay sesion. Si el token esta vencido esto dura lo que tarde el
   // refresh por red, asi que no puede quedar en blanco.
-  if (!authReady) {
+  // Con un enlace a un evento se espera tambien a los datos, para no ensenar el
+  // calendario un instante antes de abrirlo.
+  if (!authReady || (linkedEventId && !loadError)) {
     return (
       <div
         className="min-h-screen flex items-center justify-center"
@@ -376,10 +396,10 @@ export default function App() {
     const result = await setAttendance(e.id, user, !isAttending);
     attendBusyRef.current = false;
     if ("error" in result) {
-      setAttendError(result.error);
+      setAlertText(result.error);
       return;
     }
-    setAttendError(null);
+    setAlertText(null);
     setEvents((prev) =>
       prev.map((ev) =>
         ev.id === e.id
@@ -646,13 +666,13 @@ export default function App() {
         />
       )}
 
-      {attendError && (
+      {alertText && (
         <div
           role="alert"
           className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg text-xs text-center"
           style={{ background: "#2a1a1a", border: "1px solid #ff6b6b", color: "#ff6b6b" }}
         >
-          {attendError}
+          {alertText}
         </div>
       )}
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { X, Share2, Download } from "lucide-react";
+import { X, Share2, Download, Link as LinkIcon, Check } from "lucide-react";
 import {
   renderPoster,
   canvasToBlob,
@@ -7,6 +7,7 @@ import {
   POSTER_LABELS,
   type PosterFormat,
 } from "../lib/poster";
+import { eventLink } from "../lib/eventLink";
 import type { EventWithAttendees } from "../types";
 
 const FORMATS: PosterFormat[] = ["story", "square"];
@@ -22,6 +23,7 @@ export function SharePoster({
   const [format, setFormat] = useState<PosterFormat>("story");
   const [rendering, setRendering] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const accent = event.type === "equipo" ? "#80C6FF" : "#F3443F";
@@ -70,7 +72,13 @@ export function SharePoster({
       // En iOS el gesto del usuario tiene que seguir "vivo": el cartel ya esta
       // dibujado cuando se toca el boton, asi que aqui solo queda exportarlo.
       if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: event.title });
+        await navigator.share({
+          files: [file],
+          title: event.title,
+          // El enlace va en `text` y no en `url`: junto con un archivo, varias
+          // apps ignoran `url`, y WhatsApp usa `text` como pie de la imagen.
+          text: `${event.title}\n${eventLink(event.id)}`,
+        });
       } else {
         download(blob);
       }
@@ -83,6 +91,18 @@ export function SharePoster({
       setError(e instanceof Error ? e.message : "No se pudo compartir el cartel.");
     }
     setBusy(false);
+  }
+
+  async function handleCopyLink() {
+    const link = eventLink(event.id);
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Sin permiso de portapapeles al menos se puede copiar a mano.
+      setError(`No se pudo copiar. El enlace es: ${link}`);
+    }
   }
 
   async function handleDownload() {
@@ -112,7 +132,7 @@ export function SharePoster({
             className="font-[family-name:var(--font-display)] uppercase text-lg"
             style={{ color: "#EDEFF2" }}
           >
-            Compartir cartel
+            Compartir evento
           </p>
           <button onClick={onClose} aria-label="Cerrar" className="cursor-pointer p-1">
             <X size={22} color="#9BA3AC" />
@@ -163,12 +183,25 @@ export function SharePoster({
 
           {error && (
             <p
-              className="text-xs px-3 py-2 rounded-lg"
+              className="text-xs px-3 py-2 rounded-lg break-all select-text"
               style={{ background: "#2a1a1a", color: "#ff6b6b" }}
             >
               {error}
             </p>
           )}
+
+          <button
+            onClick={handleCopyLink}
+            className="rounded-xl px-4 py-2.5 text-sm flex items-center justify-center gap-2 cursor-pointer"
+            style={{
+              background: "#1D1F23",
+              border: "1px solid #34383D",
+              color: copied ? "#6bffb5" : "#EDEFF2",
+            }}
+          >
+            {copied ? <Check size={16} /> : <LinkIcon size={16} />}
+            {copied ? "Enlace copiado" : "Copiar enlace"}
+          </button>
 
           <div className="flex gap-2">
             <button

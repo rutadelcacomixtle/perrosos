@@ -259,7 +259,7 @@ export function EventDetail({
                 onClick={() => setSharing(true)}
                 className="p-2 rounded-full cursor-pointer"
                 style={{ background: "#1D1F23", border: `1px solid ${accent}` }}
-                aria-label="Compartir cartel"
+                aria-label="Compartir evento"
               >
                 <Share2 size={16} color={accent} />
               </button>
