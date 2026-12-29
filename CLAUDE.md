@@ -29,8 +29,7 @@ tests ni ESLint configurado: **la única verificación automática es el build**
 los cambios de interfaz hay que mirarlos en el navegador.
 
 ### Rutas y navegación
-No hay router. Todo es estado de `App.tsx` más dos hashes, que se resuelven **antes**
-del muro de login y por eso funcionan sin sesión:
+No hay router. Todo es estado de `App.tsx` más dos hashes, que tampoco piden sesión:
 
 | Hash | Pantalla | Cómo se llega |
 |---|---|---|
@@ -38,13 +37,26 @@ del muro de login y por eso funcionan sin sesión:
 | `#plan` | `TrainingPlan` | botón del portapapeles en el header |
 
 El gesto "atrás" se maneja con una entrada centinela en el historial y un listener de
-`popstate` que cierra la pantalla con hash, el detalle, el perfil o el modal, y si no hay
+`popstate` que cierra la pantalla con hash, el login, el detalle, el perfil o el modal, y si no hay
 nada abierto pide repetir el gesto para salir. **Cualquier pantalla nueva tiene que
 sumarse a ese handler** (vía `stateRef`, y `SCREEN_HASHES` si lleva hash).
 
 **Desde la interfaz, un hash se abre con `history.replaceState` + `setHash`, no con
 `location.hash =`**: asignarlo también dispara `popstate`, y el handler lo contaría como
 un gesto de salida.
+
+### Con y sin cuenta
+**El calendario se ve sin cuenta**; no hay muro de login. Un visitante ve eventos,
+detalle, rutas, cartel y plan. `AuthScreen` solo aparece al hacer algo que la necesita:
+`setLoginReason("...")` en `App.tsx` la abre con ese motivo como texto. No limpia el
+resto del estado, así que al entrar se vuelve al mismo evento o al mismo día.
+
+- **Quién asiste solo se ve con cuenta**; un visitante ve el número. La carga pide
+  únicamente `event_id, user_id` sin sesión, y se repite al entrar o salir.
+  `restrict-anon-names.sql` lo impone en la base: pedir `display_name` como `anon`
+  hace fallar toda la carga.
+- **`user` puede ser `null`** en `Header` y `EventDetail`: no asumir que hay sesión.
+- Al tocar un día, un visitante ve `GuestDay` y un usuario ve `EventModal`.
 
 ### Estructura
 ```
@@ -75,6 +87,7 @@ src/
     Header.tsx          logo, título, botón del plan, avatar + ElevationDivider
     Calendar.tsx        grid mensual, swipe para cambiar de mes
     EventCard.tsx       Sticker (miniatura rotada) y TipoBadge
+    GuestDay.tsx        eventos de un día para quien no tiene cuenta
     EventModal.tsx      alta de evento al tocar un día
     EventDetail.tsx     pantalla de detalle + edición + asistencia
     MapPicker.tsx       buscador Nominatim + mapa Leaflet compacto y fullscreen
@@ -410,6 +423,9 @@ que deduplica por id — así la app no depende de que el canal esté vivo.
 >    que aquí esa línea falla por duplicada; correr solo la de `event_attendees`
 > 7. `add-routes.sql`
 >
+> 8. `restrict-anon-names.sql`: quita a `anon` los nombres (después del código que ya
+>    no los pide)
+>
 > `add-gpx.sql` y `drop-gpx-columns.sql` se cancelan entre sí y se pueden saltar.
 > Producción ya tiene `routes` y ya no tiene `gpx_url` (verificado el 2026-12-28).
 > Consolidar todo en un `schema.sql` idempotente es tarea pendiente.
@@ -459,9 +475,11 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
   Pero **comunidad admite varias rutas y equipo solo una**, porque las carreras se
   anuncian con dos o tres distancias y las rodadas del equipo son una sola salida.
 - La asistencia va ligada a la cuenta del usuario, no a texto libre.
-- El cartel compartible **no lleva enlace ni QR** por ahora: la app pide cuenta, así
-  que un QR llevaría a un muro de login. Ya hay hosting, así que lo único que falta
-  para agregarlo es resolver si el calendario se ve sin cuenta.
+- **El calendario se ve sin cuenta**; se pide solo para crear eventos, confirmar
+  asistencia y ver los nombres de quienes van.
+- El cartel compartible **no lleva enlace ni QR** por ahora. El motivo original (llevaba
+  a un muro de login) ya no existe, así que es viable agregarlo; falta que cada evento
+  tenga su propia URL.
 - Compartir el cartel lo puede hacer cualquiera, no solo quien creó el evento.
 - Las **insignias se asignan a mano** y la app no las muestra. El set es de 16 y
   está cerrado: no agregar más sin pedirlo.
@@ -520,9 +538,8 @@ de Google Maps siguen funcionando y los cortos muestran el mensaje de error de
 siempre.
 
 ## Pendientes de producto
-1. **Decidir si el calendario se ve sin cuenta.** Hoy la RLS permite lectura anónima,
-   pero `App.tsx` bloquea todo detrás del login: el enlace compartido por WhatsApp
-   pide crear cuenta, justo lo contrario del objetivo del proyecto.
+1. **Enlace propio por evento**, para compartir una rodada concreta y poder ponerle QR al
+   cartel. Hoy solo se puede compartir el calendario completo.
 2. Editar el nombre desde el perfil y recuperación de contraseña — ninguno existe.
 
 ## Contexto del autor

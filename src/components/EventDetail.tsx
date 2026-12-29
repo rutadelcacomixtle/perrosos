@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   ChevronLeft,
   Trash2,
@@ -34,7 +34,9 @@ const MAX_ROUTES_COMUNIDAD = 4;
 
 interface EventDetailProps {
   event: EventWithAttendees;
-  user: User;
+  /** `null` cuando se ve sin cuenta: ni nombres ni asistencia. */
+  user: User | null;
+  onRequireLogin: () => void;
   onClose: () => void;
   /** Aplica lo guardado sin cerrar; el cierre lo pide el detalle con `onClose`. */
   onSaved: (event: Event) => void;
@@ -44,6 +46,7 @@ interface EventDetailProps {
 export function EventDetail({
   event,
   user,
+  onRequireLogin,
   onClose,
   onSaved,
   onDeleted,
@@ -79,11 +82,21 @@ export function EventDetail({
   // Solo quien creo el evento puede editarlo o borrarlo: las policies RLS lo
   // impiden para los demas, pero PostgREST no devuelve error cuando la
   // operacion afecta 0 filas, asi que sin esto fallaria en silencio.
-  const isOwner = event.created_by != null && event.created_by === user.id;
+  const isOwner = event.created_by != null && event.created_by === user?.id;
 
-  const isAttending = localAttendees.some((a) => a.user_id === user.id);
+  const isAttending = localAttendees.some((a) => a.user_id === user?.id);
+
+  // Al entrar con cuenta la lista se vuelve a pedir, ya con nombres; tambien
+  // cambia si alguien confirma desde otro dispositivo.
+  useEffect(() => {
+    setLocalAttendees(event.attendees);
+  }, [event.attendees]);
 
   async function toggleAttend() {
+    if (!user) {
+      onRequireLogin();
+      return;
+    }
     if (attendBusy) return;
     setAttendBusy(true);
     setAttendError(null);
@@ -648,8 +661,17 @@ export function EventDetail({
                   <Users size={12} className="inline mr-1" style={{ color: accent }} />
                   Asisten ({localAttendees.length})
                 </p>
+                {!user && (
+                  <button
+                    onClick={onRequireLogin}
+                    className="text-xs underline cursor-pointer"
+                    style={{ color: "#80C6FF" }}
+                  >
+                    Entra para ver quién va
+                  </button>
+                )}
                 <div className="flex flex-col gap-1.5">
-                  {localAttendees.map((a) => (
+                  {user && localAttendees.map((a) => (
                     <div key={a.user_id} className="flex items-center gap-2">
                       <div
                         className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0"
@@ -660,7 +682,7 @@ export function EventDetail({
                       <span className="text-sm" style={{ color: "#EDEFF2" }}>
                         {a.display_name}
                       </span>
-                      {a.user_id === user.id && (
+                      {a.user_id === user?.id && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full" style={{ background: accent, color: event.type === "equipo" ? "#0e0f11" : "#EDEFF2" }}>
                           Tú
                         </span>

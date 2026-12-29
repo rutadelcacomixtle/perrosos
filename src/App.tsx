@@ -9,6 +9,7 @@ import { Header, ElevationDivider } from "./components/Header";
 import { Calendar } from "./components/Calendar";
 import { Sticker, TipoBadge } from "./components/EventCard";
 import { EventModal } from "./components/EventModal";
+import { GuestDay } from "./components/GuestDay";
 import { EventDetail } from "./components/EventDetail";
 import { ProfileScreen } from "./components/ProfileScreen";
 import { BadgeStudio } from "./components/BadgeStudio";
@@ -32,6 +33,10 @@ export default function App() {
   // se". Sin esta bandera el primer render pinta AuthScreen y lo cambia un tick
   // despues, cuando getSession resuelve; se ve como un parpadeo del login al
   // abrir la app.
+  // Para que se pide la cuenta. El calendario se ve sin sesion; el login solo
+  // aparece cuando alguien quiere hacer algo que la necesita. No se limpia nada
+  // mas al abrirlo, asi que al entrar se vuelve justo a donde se estaba.
+  const [loginReason, setLoginReason] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [events, setEvents] = useState<EventWithAttendees[]>([]);
   const [modalDate, setModalDate] = useState<string | null>(null);
@@ -46,11 +51,13 @@ export default function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const backSwipeCountRef = useRef(0);
   const backSwipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const stateRef = useRef({ hash, selectedEvent, showProfile, modalDate });
-  stateRef.current = { hash, selectedEvent, showProfile, modalDate };
+  const stateRef = useRef({ hash, loginReason, selectedEvent, showProfile, modalDate });
+  stateRef.current = { hash, loginReason, selectedEvent, showProfile, modalDate };
 
   useEffect(() => {
-    if (!user) return;
+    // Espera a la sesion porque el enlace de confirmacion de correo trae el token
+    // en el hash, y Supabase tiene que leerlo antes de que aqui se limpie la URL.
+    if (!authReady) return;
 
     // Si se entro directo a una pantalla con hash, la entrada de abajo se deja
     // limpia: si no, volver a ella reabriria la pantalla que se acaba de cerrar.
@@ -59,7 +66,7 @@ export default function App() {
     history.pushState({ screen: "home" }, "", entryUrl);
 
     const onPopState = () => {
-      const { hash: openHash, selectedEvent: sel, showProfile: prof, modalDate: mod } = stateRef.current;
+      const { hash: openHash, loginReason: login, selectedEvent: sel, showProfile: prof, modalDate: mod } = stateRef.current;
 
       // Escribir un hash a mano tambien dispara popstate, pero es una entrada
       // nueva y no un "atras": la abre el listener de hashchange.
@@ -68,6 +75,9 @@ export default function App() {
       if (SCREEN_HASHES.includes(openHash)) {
         history.pushState({ screen: "home" }, "", cleanUrl());
         setHash("");
+      } else if (login) {
+        history.pushState({ screen: "home" }, "");
+        setLoginReason(null);
       } else if (sel) {
         history.pushState({ screen: "home" }, "");
         setSelectedEvent(null);
@@ -103,8 +113,7 @@ export default function App() {
 
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [authReady]);
 
   useEffect(() => {
     const onHash = () => setHash(window.location.hash);
@@ -128,6 +137,13 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
+  const userId = user?.id;
+
+  useEffect(() => {
+    if (userId) setLoginReason(null);
+    else setShowProfile(false);
+  }, [userId]);
+
   const fetchEvents = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
@@ -149,7 +165,13 @@ export default function App() {
 
     const { data: attendeesRows, error: attendeesError } = await supabase
       .from("event_attendees")
-      .select("event_id, user_id, display_name, avatar_url")
+      // Sin cuenta no se piden nombres: la base se los niega a `anon`
+      // (restrict-anon-names.sql) y pedirlos haria fallar la carga.
+      .select(
+        (userId
+          ? "event_id, user_id, display_name, avatar_url"
+          : "event_id, user_id") as "event_id, user_id, display_name, avatar_url"
+      )
       .in("event_id", eventIds);
 
     if (attendeesError) {
@@ -173,18 +195,19 @@ export default function App() {
       attendees: (attendeesByEvent[e.id] ?? []).map((a) => ({
         event_id: a.event_id,
         user_id: a.user_id,
-        display_name: a.display_name,
-        avatar_url: a.avatar_url,
+        display_name: a.display_name ?? null,
+        avatar_url: a.avatar_url ?? null,
       })),
     }));
 
     setEvents(merged);
     setLoading(false);
-  }, []);
+  }, [userId]);
 
+  // Se repite al entrar o salir porque los nombres dependen de tener cuenta.
   useEffect(() => {
-    fetchEvents();
-  }, [fetchEvents]);
+    if (authReady) fetchEvents();
+  }, [authReady, fetchEvents]);
 
   // Alta y edicion aplican el cambio de inmediato en vez de esperar el evento de
   // realtime; si el canal se cae, el usuario igual ve lo que acaba de guardar.
@@ -295,7 +318,7 @@ export default function App() {
     ? events.filter((e) => e.date === modalDate)
     : [];
 
-  // Va antes del muro de login: el generador solo dibuja, no lee nada de
+  // El generador solo dibuja, no lee nada de
   // Supabase, y asi se puede usar sin iniciar sesion.
   if (hash === STUDIO_HASH) {
     return (
@@ -338,14 +361,18 @@ export default function App() {
     );
   }
 
-  if (!user) {
-    return <AuthScreen />;
+  if (!user && loginReason) {
+    return <AuthScreen reason={loginReason} onBack={() => setLoginReason(null)} />;
   }
 
   async function toggleAttend(e: EventWithAttendees) {
-    if (!user || attendBusyRef.current) return;
+    if (!user) {
+      setLoginReason("confirmar tu asistencia");
+      return;
+    }
+    if (attendBusyRef.current) return;
     attendBusyRef.current = true;
-    const isAttending = e.attendees.some((a) => a.user_id === user.id);
+    const isAttending = e.attendees.some((a) => a.user_id === user?.id);
     const result = await setAttendance(e.id, user, !isAttending);
     attendBusyRef.current = false;
     if ("error" in result) {
@@ -362,7 +389,7 @@ export default function App() {
     );
   }
 
-  if (showProfile) {
+  if (user && showProfile) {
     return (
       <div
         style={{ background: "#0e0f11", color: "#EDEFF2", minHeight: "100vh" }}
@@ -374,14 +401,18 @@ export default function App() {
   }
 
   if (selectedEvent) {
+    // La version viva: `selectedEvent` es la foto de cuando se abrio, y al entrar
+    // con cuenta los asistentes cambian.
+    const openEvent = events.find((e) => e.id === selectedEvent.id) ?? selectedEvent;
     return (
       <div
         style={{ background: "#0e0f11", color: "#EDEFF2", minHeight: "100vh" }}
         className="w-full flex justify-center"
       >
         <EventDetail
-          event={selectedEvent}
+          event={openEvent}
           user={user}
+          onRequireLogin={() => setLoginReason("confirmar tu asistencia")}
           onClose={() => setSelectedEvent(null)}
           onSaved={(updated) => {
             upsertEvent(updated);
@@ -407,6 +438,7 @@ export default function App() {
         <Header
           user={user}
           onProfileClick={() => setShowProfile(true)}
+          onLoginClick={() => setLoginReason("crear eventos y confirmar asistencia")}
           onPlanClick={() => {
             // replaceState y no `location.hash =`: lo segundo dispara popstate y
             // el handler de "atras" lo contaria como un gesto de salida.
@@ -450,7 +482,7 @@ export default function App() {
 
           {!loading && !loadError && upcoming.length === 0 && (
             <p className="text-sm" style={{ color: "#6B747C" }}>
-              Sin eventos por venir. Toca un dia del calendario para agregar uno.
+              Sin eventos por venir.{user && " Toca un dia del calendario para agregar uno."}
             </p>
           )}
           <div className="flex flex-col gap-3">
@@ -546,16 +578,16 @@ export default function App() {
                   onClick={(ev) => { ev.stopPropagation(); toggleAttend(e); }}
                   className="flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-[family-name:var(--font-display)] uppercase tracking-wide cursor-pointer shrink-0"
                   style={{
-                    background: e.attendees.some((a) => a.user_id === user.id)
+                    background: e.attendees.some((a) => a.user_id === user?.id)
                       ? (e.type === "equipo" ? "#80C6FF" : "#F3443F")
                       : "transparent",
-                    color: e.attendees.some((a) => a.user_id === user.id)
+                    color: e.attendees.some((a) => a.user_id === user?.id)
                       ? (e.type === "equipo" ? "#0e0f11" : "#EDEFF2")
                       : (e.type === "equipo" ? "#80C6FF" : "#EDEFF2"),
                     border: `1px solid ${e.type === "equipo" ? "#80C6FF" : "#F3443F"}`,
                   }}
                 >
-                  {e.attendees.some((a) => a.user_id === user.id) ? (
+                  {e.attendees.some((a) => a.user_id === user?.id) ? (
                     <><Check size={10} /> Voy</>
                   ) : (
                     "Asistiré"
@@ -592,7 +624,20 @@ export default function App() {
         </p>
       </div>
 
-      {modalDate && (
+      {modalDate && !user && (
+        <GuestDay
+          dateKey={modalDate}
+          events={dayEventsForModal}
+          onClose={() => setModalDate(null)}
+          onOpenEvent={(e) => {
+            setModalDate(null);
+            setSelectedEvent(e);
+          }}
+          onLogin={() => setLoginReason("agregar un evento")}
+        />
+      )}
+
+      {modalDate && user && (
         <EventModal
           dateKey={modalDate}
           existingEvents={dayEventsForModal}

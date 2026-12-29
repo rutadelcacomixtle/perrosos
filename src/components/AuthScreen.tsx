@@ -1,8 +1,15 @@
 import { useState } from "react";
 import { supabase } from "../lib/supabase";
-import { Eye, EyeOff, ArrowRight } from "lucide-react";
+import { Eye, EyeOff, ArrowRight, ChevronLeft } from "lucide-react";
 
-export function AuthScreen() {
+export function AuthScreen({
+  reason,
+  onBack,
+}: {
+  /** Para que se pide la cuenta: "confirmar tu asistencia". */
+  reason: string;
+  onBack: () => void;
+}) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -61,6 +68,15 @@ export function AuthScreen() {
           boxShadow: "0 25px 50px -12px rgba(0,0,0,0.5)",
         }}
       >
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex items-center gap-1 text-sm mb-2 cursor-pointer"
+          style={{ color: "#9BA3AC" }}
+        >
+          <ChevronLeft size={16} /> Volver al calendario
+        </button>
+
         {/* Logo */}
         <div className="flex justify-center mb-6">
           <img src="/perrosos-logo.svg" alt="PerroSOS MTB" className="h-20 w-20" />
@@ -79,8 +95,8 @@ export function AuthScreen() {
             style={{ color: "#9BA3AC" }}
           >
             {mode === "login"
-              ? "Inicia sesión para crear eventos"
-              : "Regístrate para empezar"}
+              ? `Inicia sesión para ${reason}`
+              : `Regístrate para ${reason}`}
           </p>
         </div>
 

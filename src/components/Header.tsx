@@ -4,13 +4,16 @@ import { ClipboardList } from "lucide-react";
 export function Header({
   user,
   onProfileClick,
+  onLoginClick,
   onPlanClick,
 }: {
-  user: User;
+  /** `null` cuando se ve el calendario sin cuenta. */
+  user: User | null;
   onProfileClick: () => void;
+  onLoginClick: () => void;
   onPlanClick?: () => void;
 }) {
-  const name = user.user_metadata?.full_name || user.user_metadata?.name || user.email || "";
+  const name = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email || "";
   const initial = name.charAt(0).toUpperCase();
 
   return (
@@ -42,7 +45,16 @@ export function Header({
           <ClipboardList size={16} />
         </button>
       )}
-      <button
+      {!user && (
+        <button
+          onClick={onLoginClick}
+          className="ml-2 px-3 h-8 sm:h-10 rounded-full text-xs font-[family-name:var(--font-display)] uppercase tracking-wide cursor-pointer shrink-0"
+          style={{ background: "#F3443F", color: "#EDEFF2" }}
+        >
+          Entrar
+        </button>
+      )}
+      {user && <button
         onClick={onProfileClick}
         className="w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-xs sm:text-sm font-bold cursor-pointer shrink-0"
         style={{
@@ -52,7 +64,7 @@ export function Header({
         aria-label="Perfil"
       >
         {initial}
-      </button>
+      </button>}
     </div>
   );
 }
