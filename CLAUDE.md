@@ -310,8 +310,7 @@ bloqueaba el cálculo automático: `event_attendees` guarda intención ("Asistir
 no asistencia real, así que la base no sabe quién fue de verdad a una rodada.
 
 - **Se llega por la ruta `#insignias`**, que no cuelga de ningún botón de la
-  interfaz. Se resuelve en `App.tsx` **antes** del muro de login, porque el
-  generador no lee nada de Supabase.
+  interfaz. No necesita sesión: el generador no lee nada de Supabase.
 - **`catalog.ts` es la única fuente de verdad**: 16 insignias × sus niveles = 34
   stickers. Agregar una es agregar una entrada al arreglo (y un símbolo en
   `paw.ts` si hace falta uno nuevo). `threshold` documenta la regla aunque hoy
@@ -389,13 +388,14 @@ Las tres viajan en el bundle del cliente por diseño; la de Stadia debe tener el
 dominio restringido en su panel.
 
 ## Base de datos (Supabase)
-Tres tablas en `public`, todas con RLS activo:
+Tres tablas en `public`, todas con RLS activo (los límites de lectura sin cuenta los
+pone `restrict-anon-names.sql`):
 - **`profiles`** — se llena sola con el trigger `on_auth_user_created` sobre
-  `auth.users`. Lectura pública; cada quien actualiza e inserta la suya.
+  `auth.users`. Lectura solo con cuenta; cada quien actualiza e inserta la suya.
 - **`eventos`** — lectura pública; insertar requiere `auth.uid() = created_by`;
   actualizar y borrar solo el creador.
 - **`event_attendees`** — PK `(event_id, user_id)`, con `display_name` y `avatar_url`
-  desnormalizados. Lectura pública; cada quien inserta y borra su propia fila.
+  desnormalizados. Sin cuenta solo se leen `event_id` y `user_id`; cada quien inserta y borra su propia fila.
 
 Bucket público `event-images` para las imágenes y también para los `.gpx`. Los dos se
 nombran con el id del evento más un sufijo aleatorio (`<id>-3f9a1c22.jpg`): con nombre
@@ -422,7 +422,6 @@ que deduplica por id — así la app no depende de que el canal esté vivo.
 > 6. `enable-realtime.sql`: `migration.sql` ya agregó `eventos` a la publicación, así
 >    que aquí esa línea falla por duplicada; correr solo la de `event_attendees`
 > 7. `add-routes.sql`
->
 > 8. `restrict-anon-names.sql`: quita a `anon` los nombres (después del código que ya
 >    no los pide)
 >
