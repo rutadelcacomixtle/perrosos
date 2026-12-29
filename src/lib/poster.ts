@@ -13,6 +13,8 @@
 import type { EventWithAttendees, EventRoute, GpxTrack } from "../types";
 import { formatLongDate, formatTime12 } from "./format";
 import { hasElevation } from "./gpx";
+import { eventLink } from "./eventLink";
+import { makeQr } from "./qr";
 
 export type PosterFormat = "story" | "square";
 
@@ -51,17 +53,18 @@ interface Metrics {
   place: number;
   stats: number;
   gap: number;
+  qr: number;
   minImage: number;
 }
 
 const METRICS: Record<PosterFormat, Metrics> = {
   story: {
     pad: 72, logo: 104, brand: 46, badge: 28, titleStart: 112, titleMin: 64,
-    titleLines: 3, date: 48, place: 34, stats: 36, gap: 34, minImage: 520,
+    titleLines: 3, date: 48, place: 34, stats: 36, gap: 34, qr: 250, minImage: 520,
   },
   square: {
     pad: 48, logo: 60, brand: 30, badge: 20, titleStart: 66, titleMin: 40,
-    titleLines: 2, date: 30, place: 24, stats: 26, gap: 18, minImage: 240,
+    titleLines: 2, date: 30, place: 24, stats: 26, gap: 18, qr: 168, minImage: 240,
   },
 };
 
@@ -140,6 +143,13 @@ function wrapText(
   }
   if (current) lines.push(current);
   return lines;
+}
+
+function clampLines(lines: string[], max: number): string[] {
+  if (lines.length <= max) return lines;
+  const kept = lines.slice(0, max);
+  kept[max - 1] = `${kept[max - 1]!.replace(/[,\s]+$/, "")}…`;
+  return kept;
 }
 
 function fitTitle(
@@ -299,9 +309,11 @@ export async function renderPoster(
 
   await ensureFonts();
 
-  const [logo, photo] = await Promise.all([
+  const [logo, photo, qr] = await Promise.all([
     loadImage("/perrosos-logo.svg").catch(() => null),
     event.image_url ? loadImage(event.image_url).catch(() => null) : Promise.resolve(null),
+    // Sin QR el cartel sigue sirviendo; no vale la pena perderlo por esto.
+    makeQr(eventLink(event.id), m.qr).catch(() => null),
   ]);
 
   // ---- Medir el panel de datos antes de dibujar ----
@@ -310,9 +322,13 @@ export async function renderPoster(
   );
   const titleLineH = titleSize * 0.92;
 
+  // El QR va a la derecha del lugar, las stats y los confirmados: esas lineas son
+  // cortas y casi siempre suman su misma altura, asi que apenas quita imagen.
+  const detailW = qr ? contentW - qr.size - m.gap : contentW;
+
   ctx.font = `400 ${m.place}px ${FONT_BODY}`;
   const placeLines = event.place
-    ? wrapText(ctx, event.place, contentW - m.place * 2).slice(0, 2)
+    ? clampLines(wrapText(ctx, event.place, detailW - m.place * 1.5), 3)
     : [];
 
   const statsParts: string[] = [];
@@ -321,7 +337,14 @@ export async function renderPoster(
     if (event.elevation) statsParts.push(`+${event.elevation} m`);
     if (event.difficulty) statsParts.push(event.difficulty);
   }
-  const statsText = statsParts.join("   ·   ");
+  // Junto al QR hay menos ancho: primero se aprietan los separadores y solo si no
+  // alcanza se achica la letra.
+  ctx.font = `700 ${m.stats}px ${FONT_MONO}`;
+  let statsText = statsParts.join("   ·   ");
+  if (ctx.measureText(statsText).width > detailW) statsText = statsParts.join(" · ");
+  const statsW = ctx.measureText(statsText).width;
+  const statsSize =
+    statsW > detailW ? Math.floor((m.stats * detailW) / statsW) : m.stats;
   const attendeesText =
     event.attendees.length > 0 ? `${event.attendees.length} confirmados` : "";
 
@@ -330,9 +353,12 @@ export async function renderPoster(
   panelH += titleLines.length * titleLineH + m.gap * 0.7;
   panelH += 2 + m.gap * 0.7;                           // regla
   panelH += m.date * 1.15 + m.gap * 0.5;               // fecha y hora
-  if (placeLines.length) panelH += placeLines.length * m.place * 1.35 + m.gap * 0.5;
-  if (statsText) panelH += m.stats * 1.3 + m.gap * 0.4;
-  if (attendeesText) panelH += m.stats * 1.2;
+
+  let detailH = 0;
+  if (placeLines.length) detailH += placeLines.length * m.place * 1.35 + m.gap * 0.5;
+  if (statsText) detailH += m.stats * 1.3 + m.gap * 0.4;
+  if (attendeesText) detailH += m.stats * 1.2;
+  panelH += Math.max(detailH, qr?.size ?? 0);
 
   const headerH = m.logo;
   const dividerH = Math.round(m.logo * 0.32);
@@ -436,6 +462,8 @@ export async function renderPoster(
   ctx.fillText(timeText ? `${dateText}   ·   ${timeText}` : dateText, m.pad, y);
   y += m.date * 1.15 + m.gap * 0.5;
 
+  qr?.draw(ctx, m.pad + contentW - qr.size, y);
+
   // Lugar
   if (placeLines.length) {
     drawPin(ctx, m.pad + m.place * 0.45, y + m.place * 0.6, m.place * 1.1, accent);
@@ -452,7 +480,7 @@ export async function renderPoster(
   // Stats de la rodada de equipo
   if (statsText) {
     ctx.fillStyle = accent;
-    ctx.font = `700 ${m.stats}px ${FONT_MONO}`;
+    ctx.font = `700 ${statsSize}px ${FONT_MONO}`;
     ctx.fillText(statsText, m.pad, y);
     y += m.stats * 1.3 + m.gap * 0.4;
   }

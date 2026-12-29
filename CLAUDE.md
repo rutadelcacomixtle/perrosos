@@ -96,6 +96,7 @@ src/
   lib/format.ts         todayKey, formatLongDate, formatTime12
   lib/googleMaps.ts     coordenadas y nombre desde un enlace de Google Maps
   lib/poster.ts         dibuja el cartel compartible en un canvas
+  lib/qr.ts             código QR para el cartel
   lib/gpx.ts            parsea GPX, calcula distancia/desnivel y remuestrea
   lib/tiles.ts          teselas Leaflet: oscuras y Outdoors, casing y backdrop
   lib/routeStyle.ts     paleta de las rutas y orden por distancia
@@ -211,6 +212,13 @@ evento va como `text`, no como `url`, porque junto con un archivo varias apps ig
   Nada se recorta nunca.
 - **Formatos**: 9:16 (1080×1920) para historias y estados, y 1:1 (1080×1080). El
   usuario elige en la vista previa.
+- **QR con el enlace del evento**, abajo a la derecha (`lib/qr.ts`, sobre
+  `qrcode-generator`, cargado aparte). Para que se siga leyendo: módulos de píxeles
+  enteros, oscuro sobre blanco, y el margen blanco de 4 módulos, que es parte del código y
+  no se recorta. Un logo encima exigiría subir la corrección de errores (hoy es L) y
+  achicaría los módulos. Si falla, el cartel sale sin él.
+- El QR usa el dominio donde corre la app: **un cartel generado en local apunta a
+  `localhost`**.
 - **Sin imagen** (rodadas de equipo, y cualquier evento sin foto) se dibuja un perfil
   de elevación con el color de acento en lugar de la imagen. Si el evento trae GPX
   ese perfil es el **real** de la ruta; si no, el trazo decorativo de siempre.
@@ -505,8 +513,7 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
 - La asistencia va ligada a la cuenta del usuario, no a texto libre.
 - **El calendario se ve sin cuenta**; se pide solo para crear eventos, confirmar
   asistencia y ver los nombres de quienes van.
-- El cartel compartible **no lleva QR** por ahora; el enlace del evento se manda junto a la
-  imagen. Ya no hay nada que lo impida: el evento tiene URL y se ve sin cuenta.
+- El cartel compartible **lleva un QR** al evento, y el enlace se manda junto a la imagen.
 - Compartir el cartel lo puede hacer cualquiera, no solo quien creó el evento.
 - Las **insignias se asignan a mano** y la app no las muestra. El set es de 16 y
   está cerrado: no agregar más sin pedirlo.
@@ -565,8 +572,7 @@ de Google Maps siguen funcionando y los cortos muestran el mensaje de error de
 siempre.
 
 ## Pendientes de producto
-1. **QR en el cartel** con el enlace del evento.
-2. Editar el nombre desde el perfil y recuperación de contraseña — ninguno existe.
+1. Editar el nombre desde el perfil y recuperación de contraseña — ninguno existe.
 
 ## Contexto del autor
 Proyecto personal/de equipo en México (Puebla), fuera del trabajo de FactoR[i]zando
