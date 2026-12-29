@@ -88,6 +88,7 @@ async function ensureFonts() {
   // Sin esto el cartel sale en Arial: las fuentes de Google se cargan en
   // diferido y el canvas no espera a que esten listas.
   await Promise.all([
+    document.fonts.load('800 46px "Barlow Condensed"'),
     document.fonts.load('700 100px "Barlow Condensed"'),
     document.fonts.load('600 48px "Barlow Condensed"'),
     document.fonts.load('400 40px "Work Sans"'),
@@ -309,12 +310,11 @@ export async function renderPoster(
 
   await ensureFonts();
 
-  const [logo, photo, qr] = await Promise.all([
+  const [logo, photo] = await Promise.all([
     loadImage("/perrosos-logo.svg").catch(() => null),
     event.image_url ? loadImage(event.image_url).catch(() => null) : Promise.resolve(null),
-    // Sin QR el cartel sigue sirviendo; no vale la pena perderlo por esto.
-    makeQr(eventLink(event.id), m.qr).catch(() => null),
   ]);
+  const qr = makeQr(eventLink(event.id), m.qr);
 
   // ---- Medir el panel de datos antes de dibujar ----
   const { size: titleSize, lines: titleLines } = fitTitle(
@@ -324,7 +324,7 @@ export async function renderPoster(
 
   // El QR va a la derecha del lugar, las stats y los confirmados: esas lineas son
   // cortas y casi siempre suman su misma altura, asi que apenas quita imagen.
-  const detailW = qr ? contentW - qr.size - m.gap : contentW;
+  const detailW = contentW - qr.size - m.gap;
 
   ctx.font = `400 ${m.place}px ${FONT_BODY}`;
   const placeLines = event.place
@@ -358,7 +358,7 @@ export async function renderPoster(
   if (placeLines.length) detailH += placeLines.length * m.place * 1.35 + m.gap * 0.5;
   if (statsText) detailH += m.stats * 1.3 + m.gap * 0.4;
   if (attendeesText) detailH += m.stats * 1.2;
-  panelH += Math.max(detailH, qr?.size ?? 0);
+  panelH += Math.max(detailH, qr.size);
 
   const headerH = m.logo;
   const dividerH = Math.round(m.logo * 0.32);
@@ -462,7 +462,7 @@ export async function renderPoster(
   ctx.fillText(timeText ? `${dateText}   ·   ${timeText}` : dateText, m.pad, y);
   y += m.date * 1.15 + m.gap * 0.5;
 
-  qr?.draw(ctx, m.pad + contentW - qr.size, y);
+  qr.draw(ctx, m.pad + contentW - qr.size, y);
 
   // Lugar
   if (placeLines.length) {

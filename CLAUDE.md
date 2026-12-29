@@ -213,10 +213,11 @@ evento va como `text`, no como `url`, porque junto con un archivo varias apps ig
 - **Formatos**: 9:16 (1080×1920) para historias y estados, y 1:1 (1080×1080). El
   usuario elige en la vista previa.
 - **QR con el enlace del evento**, abajo a la derecha (`lib/qr.ts`, sobre
-  `qrcode-generator`, cargado aparte). Para que se siga leyendo: módulos de píxeles
+  `qrcode-generator`, dentro del bundle principal para que no falte si hay un despliegue con
+  la app abierta). Para que se siga leyendo: módulos de píxeles
   enteros, oscuro sobre blanco, y el margen blanco de 4 módulos, que es parte del código y
   no se recorta. Un logo encima exigiría subir la corrección de errores (hoy es L) y
-  achicaría los módulos. Si falla, el cartel sale sin él.
+  achicaría los módulos.
 - El QR usa el dominio donde corre la app: **un cartel generado en local apunta a
   `localhost`**.
 - **Sin imagen** (rodadas de equipo, y cualquier evento sin foto) se dibuja un perfil
@@ -548,7 +549,7 @@ Revisado contra el código el 2026-12-28.
 6. **`App.tsx` trae `routes` completo de todos los eventos**, pasados incluidos, con su
     `select("*")`. Son ~3 kB por ruta; con muchos eventos habrá que listar columnas y
     cargar las trazas al abrir el detalle.
-7. **El chunk principal pesa 538 kB** (153 kB gzip). `BadgeStudio` y `TrainingPlan` se
+7. **El chunk principal pesa ~570 kB** (~163 kB gzip). `BadgeStudio` y `TrainingPlan` se
     cargan siempre aunque casi nadie los abra; con `React.lazy` saldrían de ahí.
 8. **Versiones mayores atrasadas**: vite, typescript, lucide-react, plugin-react y
     leaflet-rotate. La última es la delicada, porque parchea Leaflet globalmente.

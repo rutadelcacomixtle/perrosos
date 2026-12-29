@@ -1,3 +1,8 @@
+// Import estatico a proposito: en un chunk aparte, quien tuviera la app abierta
+// durante un despliegue pediria un archivo que ya no existe y el cartel saldria sin
+// QR y sin aviso.
+import qrcode from "qrcode-generator";
+
 /**
  * Dibuja un QR dentro de un cuadrado de `size` px como maximo y devuelve lo que
  * midio de verdad: cada modulo ocupa un numero entero de pixeles, porque con
@@ -12,8 +17,7 @@ export interface QrCode {
 // cartel es lo que permite encontrar el codigo, no es decoracion.
 const QUIET = 4;
 
-export async function makeQr(text: string, maxSize: number): Promise<QrCode> {
-  const { default: qrcode } = await import("qrcode-generator");
+export function makeQr(text: string, maxSize: number): QrCode {
   // Nivel L: el codigo va limpio, sin logo encima, asi que rinde mas tener
   // modulos grandes que correccion de errores.
   const qr = qrcode(0, "L");
