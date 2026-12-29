@@ -38,10 +38,13 @@ del muro de login y por eso funcionan sin sesión:
 | `#plan` | `TrainingPlan` | botón del portapapeles en el header |
 
 El gesto "atrás" se maneja con una entrada centinela en el historial y un listener de
-`popstate` que cierra detalle, perfil o modal, y si no hay nada abierto pide repetir el
-gesto para salir. **Cualquier pantalla nueva tiene que sumarse a ese handler** (vía
-`stateRef`). Ojo: asignar `location.hash` también dispara `popstate`, y `#plan` todavía
-no lo contempla (ver problemas conocidos).
+`popstate` que cierra la pantalla con hash, el detalle, el perfil o el modal, y si no hay
+nada abierto pide repetir el gesto para salir. **Cualquier pantalla nueva tiene que
+sumarse a ese handler** (vía `stateRef`, y `SCREEN_HASHES` si lleva hash).
+
+**Desde la interfaz, un hash se abre con `history.replaceState` + `setHash`, no con
+`location.hash =`**: asignarlo también dispara `popstate`, y el handler lo contaría como
+un gesto de salida.
 
 ### Estructura
 ```
@@ -51,6 +54,8 @@ src/
   index.css             @theme de Tailwind v4 + overrides de Leaflet
   lib/supabase.ts       cliente
   lib/upload.ts         compresión y subida de imágenes a Storage
+  lib/eventFiles.ts     sube imagen y GPX de un evento ya guardado (alta y edición)
+  lib/attendance.ts     confirmar y cancelar asistencia
   lib/format.ts         todayKey, formatLongDate, formatTime12
   lib/googleMaps.ts     coordenadas y nombre desde un enlace de Google Maps
   lib/poster.ts         dibuja el cartel compartible en un canvas
@@ -110,6 +115,9 @@ falta.
 - **Imágenes**: si pasan de 2 MB se reescalan a 1600 px del lado largo y se
   recomprimen a JPEG en el cliente (canvas) antes de subirlas. `uploadEventImage`
   devuelve `{ url }` o `{ error }` — siempre hay que mostrar el error.
+- **Si falla un archivo, el evento ya existe.** `saveEventFiles` devuelve lo que quedó
+  pendiente y el formulario sigue abierto para reintentar solo eso; en el alta, el
+  segundo intento actualiza (`savedId`) en vez de insertar otra vez.
 - **Iconos**: `lucide-react`.
 - **Fuentes**: Google Fonts por `<link>` en `index.html` — Barlow Condensed (display),
   Work Sans (body), Space Mono (mono/datos).
@@ -376,9 +384,11 @@ Tres tablas en `public`, todas con RLS activo:
 - **`event_attendees`** — PK `(event_id, user_id)`, con `display_name` y `avatar_url`
   desnormalizados. Lectura pública; cada quien inserta y borra su propia fila.
 
-Bucket público `event-images` para las imágenes y también para los `.gpx`; la
-imagen se nombra con el id del evento (`<id>.jpg`) y cada ruta con el id más un
-sufijo aleatorio (`<id>-3f9a1c22.gpx`). El bucket se creó
+Bucket público `event-images` para las imágenes y también para los `.gpx`. Los dos se
+nombran con el id del evento más un sufijo aleatorio (`<id>-3f9a1c22.jpg`): con nombre
+fijo, reemplazar exigiría una policy de UPDATE en Storage, que los `.sql` no crean, y el
+caché seguiría sirviendo la imagen vieja. Al reemplazar una imagen se borra la anterior.
+El bucket se creó
 sin `allowed_mime_types`, así que acepta el GPX sin tocar nada de storage — el
 nombre del bucket se quedó corto, pero renombrarlo rompería las URLs ya
 compartidas.
@@ -472,44 +482,23 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
 ## Problemas conocidos pendientes
 Revisado contra el código el 2026-12-28.
 
-### Errores
-1. **"Atrás" no cierra `#plan`.** Al abrirlo, el cambio de hash dispara `popstate` y el
-   handler de `App.tsx` lo cuenta como primer gesto de salida; un "atrás" en los 2.5 s
-   siguientes saca de la app. Después, el gesto tampoco cierra el plan, y el aviso
-   "Desliza de nuevo para salir" no se ve porque se pinta en la pantalla principal.
-2. **El plan falla con desnivel actual 0**, que la validación acepta: divide entre cero y
-   muestra "+Infinity%", o `NaN` y ningún bloque si la meta también es 0.
-3. **Los planes de 28 semanas traen dos bloques "Consolidación"** seguidos, y el
-   porcentaje del resumen puede no ser el del factor que nombra (uno va ponderado, el
-   otro no).
-4. **El error de subida al editar un evento nunca se ve**: `EventDetail` pone el mensaje y
-   luego llama a `onSaved`, que en `App.tsx` cierra el detalle.
-5. **Reintentar tras un fallo de subida en el alta duplica el evento**: ya se insertó,
-   pero el modal sigue abierto y "Guardar" vuelve a insertar.
-6. **`toggleAttend` ignora los errores** (en `App.tsx` y en `EventDetail.tsx`, que lo
-   tienen duplicado): si la escritura falla, la interfaz dice "Voy" igual.
-7. **Reemplazar una imagen puede fallar o verse vieja** (sin comprobar en producción): se
-   sube con `upsert` al mismo nombre, los `.sql` no traen policy de UPDATE para
-   `storage.objects`, y la URL no cambia, así que el caché puede servir la anterior.
-
-### Limitaciones y deuda
-8. **Sin ESLint**: los comentarios `eslint-disable-next-line` de `App.tsx` y
+1. **Sin ESLint**: los comentarios `eslint-disable-next-line` de `App.tsx` y
    `MapPicker.tsx` no hacen nada hasta que se configure.
-9. **Sin tests** de ningún tipo. `trainingPlan.ts`, `googleMaps.ts` y `gpx.ts` son los
+2. **Sin tests** de ningún tipo. `trainingPlan.ts`, `googleMaps.ts` y `gpx.ts` son los
    candidatos obvios para empezar.
-10. **Las variables de color de `@theme` solo las usa `index.css`**, no los componentes:
+3. **Las variables de color de `@theme` solo las usa `index.css`**, no los componentes:
     decidir si se migra el color inline a clases o se queda así. Mientras tanto, no
     mezclar. Las de fuente sí se usan en todos lados.
-11. **`event_attendees.display_name` está desnormalizado** y no se actualiza si el
+4. **`event_attendees.display_name` está desnormalizado** y no se actualiza si el
     usuario cambia su nombre en `profiles`.
-12. **No se puede quitar una imagen ya subida**, solo reemplazarla. Quitar una ruta sí se
+5. **No se puede quitar una imagen ya subida**, solo reemplazarla. Quitar una ruta sí se
     puede, pero su `.gpx` se queda huérfano en Storage.
-13. **`App.tsx` trae `routes` completo de todos los eventos**, pasados incluidos, con su
+6. **`App.tsx` trae `routes` completo de todos los eventos**, pasados incluidos, con su
     `select("*")`. Son ~3 kB por ruta; con muchos eventos habrá que listar columnas y
     cargar las trazas al abrir el detalle.
-14. **El chunk principal pesa 538 kB** (153 kB gzip). `BadgeStudio` y `TrainingPlan` se
+7. **El chunk principal pesa 538 kB** (153 kB gzip). `BadgeStudio` y `TrainingPlan` se
     cargan siempre aunque casi nadie los abra; con `React.lazy` saldrían de ahí.
-15. **Versiones mayores atrasadas**: vite, typescript, lucide-react, plugin-react y
+8. **Versiones mayores atrasadas**: vite, typescript, lucide-react, plugin-react y
     leaflet-rotate. La última es la delicada, porque parchea Leaflet globalmente.
 
 ## Despliegue

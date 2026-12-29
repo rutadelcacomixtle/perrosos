@@ -3,6 +3,7 @@ import { Clock, MapPin, Users, TrendingUp, Gauge, ChevronDown, ChevronUp, Check,
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import { todayKey, formatLongDate, formatTime12 } from "./lib/format";
+import { setAttendance, applyAttendance } from "./lib/attendance";
 import { AuthScreen } from "./components/AuthScreen";
 import { Header, ElevationDivider } from "./components/Header";
 import { Calendar } from "./components/Calendar";
@@ -21,6 +22,9 @@ const INITIAL_VISIBLE = 3;
 // la ruta a mano.
 const STUDIO_HASH = "#insignias";
 const PLAN_HASH = "#plan";
+const SCREEN_HASHES = [STUDIO_HASH, PLAN_HASH];
+
+const cleanUrl = () => location.pathname + location.search;
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -37,21 +41,34 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showExitToast, setShowExitToast] = useState(false);
+  const [attendError, setAttendError] = useState<string | null>(null);
+  const attendBusyRef = useRef(false);
   const [hash, setHash] = useState(() => window.location.hash);
   const backSwipeCountRef = useRef(0);
   const backSwipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const stateRef = useRef({ selectedEvent, showProfile, modalDate });
-  stateRef.current = { selectedEvent, showProfile, modalDate };
+  const stateRef = useRef({ hash, selectedEvent, showProfile, modalDate });
+  stateRef.current = { hash, selectedEvent, showProfile, modalDate };
 
   useEffect(() => {
     if (!user) return;
 
-    history.pushState({ screen: "home" }, "");
+    // Si se entro directo a una pantalla con hash, la entrada de abajo se deja
+    // limpia: si no, volver a ella reabriria la pantalla que se acaba de cerrar.
+    const entryUrl = location.href;
+    history.replaceState(null, "", cleanUrl());
+    history.pushState({ screen: "home" }, "", entryUrl);
 
     const onPopState = () => {
-      const { selectedEvent: sel, showProfile: prof, modalDate: mod } = stateRef.current;
+      const { hash: openHash, selectedEvent: sel, showProfile: prof, modalDate: mod } = stateRef.current;
 
-      if (sel) {
+      // Escribir un hash a mano tambien dispara popstate, pero es una entrada
+      // nueva y no un "atras": la abre el listener de hashchange.
+      if (location.hash !== openHash && SCREEN_HASHES.includes(location.hash)) return;
+
+      if (SCREEN_HASHES.includes(openHash)) {
+        history.pushState({ screen: "home" }, "", cleanUrl());
+        setHash("");
+      } else if (sel) {
         history.pushState({ screen: "home" }, "");
         setSelectedEvent(null);
       } else if (prof) {
@@ -245,6 +262,12 @@ export default function App() {
     };
   }, [upsertEvent]);
 
+  useEffect(() => {
+    if (!attendError) return;
+    const timer = setTimeout(() => setAttendError(null), 4000);
+    return () => clearTimeout(timer);
+  }, [attendError]);
+
   const upcoming = useMemo(() => {
     const now = todayKey();
     return events.filter((e) => e.date >= now);
@@ -278,7 +301,7 @@ export default function App() {
     return (
       <BadgeStudio
         onClose={() => {
-          history.replaceState(null, "", location.pathname + location.search);
+          history.replaceState(history.state, "", cleanUrl());
           setHash("");
         }}
       />
@@ -290,7 +313,7 @@ export default function App() {
       <TrainingPlan
         events={events}
         onClose={() => {
-          history.replaceState(null, "", location.pathname + location.search);
+          history.replaceState(history.state, "", cleanUrl());
           setHash("");
         }}
       />
@@ -320,40 +343,23 @@ export default function App() {
   }
 
   async function toggleAttend(e: EventWithAttendees) {
-    if (!user) return;
+    if (!user || attendBusyRef.current) return;
+    attendBusyRef.current = true;
     const isAttending = e.attendees.some((a) => a.user_id === user.id);
-    if (isAttending) {
-      await supabase
-        .from("event_attendees")
-        .delete()
-        .eq("event_id", e.id)
-        .eq("user_id", user.id);
-      setEvents((prev) =>
-        prev.map((ev) =>
-          ev.id === e.id
-            ? { ...ev, attendees: ev.attendees.filter((a) => a.user_id !== user.id) }
-            : ev
-        )
-      );
-    } else {
-      const name = user.user_metadata?.full_name || user.user_metadata?.name || user.email || "";
-      await supabase.from("profiles").upsert(
-        { id: user.id, display_name: name },
-        { onConflict: "id" }
-      );
-      await supabase.from("event_attendees").insert({
-        event_id: e.id,
-        user_id: user.id,
-        display_name: name,
-      });
-      setEvents((prev) =>
-        prev.map((ev) =>
-          ev.id === e.id
-            ? { ...ev, attendees: [...ev.attendees, { event_id: e.id, user_id: user.id, display_name: name, avatar_url: null }] }
-            : ev
-        )
-      );
+    const result = await setAttendance(e.id, user, !isAttending);
+    attendBusyRef.current = false;
+    if ("error" in result) {
+      setAttendError(result.error);
+      return;
     }
+    setAttendError(null);
+    setEvents((prev) =>
+      prev.map((ev) =>
+        ev.id === e.id
+          ? { ...ev, attendees: applyAttendance(ev.attendees, user.id, result.attendee) }
+          : ev
+      )
+    );
   }
 
   if (showProfile) {
@@ -379,7 +385,9 @@ export default function App() {
           onClose={() => setSelectedEvent(null)}
           onSaved={(updated) => {
             upsertEvent(updated);
-            setSelectedEvent(null);
+            setSelectedEvent((prev) =>
+              prev ? { ...prev, ...updated, routes: updated.routes ?? [] } : prev
+            );
           }}
           onDeleted={() => {
             setSelectedEvent(null);
@@ -400,7 +408,10 @@ export default function App() {
           user={user}
           onProfileClick={() => setShowProfile(true)}
           onPlanClick={() => {
-            window.location.hash = PLAN_HASH;
+            // replaceState y no `location.hash =`: lo segundo dispara popstate y
+            // el handler de "atras" lo contaria como un gesto de salida.
+            history.replaceState(history.state, "", cleanUrl() + PLAN_HASH);
+            setHash(PLAN_HASH);
           }}
         />
         <ElevationDivider />
@@ -588,6 +599,16 @@ export default function App() {
           onClose={() => setModalDate(null)}
           onSaved={upsertEvent}
         />
+      )}
+
+      {attendError && (
+        <div
+          role="alert"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg text-xs text-center"
+          style={{ background: "#2a1a1a", border: "1px solid #ff6b6b", color: "#ff6b6b" }}
+        >
+          {attendError}
+        </div>
       )}
 
       {showExitToast && (

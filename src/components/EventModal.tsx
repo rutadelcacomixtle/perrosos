@@ -3,7 +3,7 @@ import { Plus, X, Image as ImageIcon, Users } from "lucide-react";
 import { MapPicker } from "./MapPicker";
 import { Sticker, TipoBadge } from "./EventCard";
 import { supabase } from "../lib/supabase";
-import { uploadEventImage, uploadEventGpx } from "../lib/upload";
+import { saveEventFiles } from "../lib/eventFiles";
 import { RouteFields, type DraftRoute } from "./RouteFields";
 import type { EventWithAttendees, EventType, Event, EventRoute } from "../types";
 
@@ -61,6 +61,8 @@ export function EventModal({
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Id del evento si ya se inserto pero fallo la subida de algun archivo.
+  const [savedId, setSavedId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function updateForm<K extends keyof FormState>(
@@ -147,79 +149,39 @@ export function EventModal({
       created_by: userId,
     };
 
-    const { data: inserted, error } = await supabase
-      .from("eventos")
-      .insert(newEvent)
-      .select("*")
-      .single();
+    // Si un intento anterior ya creo el evento y solo fallo un archivo, se
+    // actualiza ese: volver a insertar lo duplicaba. `image_url` se omite para no
+    // borrar una imagen que si se haya subido.
+    const { image_url: _image, created_by: _owner, ...changes } = newEvent;
+    const { data: row, error } = savedId
+      ? await supabase
+          .from("eventos")
+          .update(changes)
+          .eq("id", savedId)
+          .select("*")
+          .single()
+      : await supabase.from("eventos").insert(newEvent).select("*").single();
 
-    if (error || !inserted) {
+    if (error || !row) {
       console.error("Error guardando evento:", error?.message);
       setSaveError(error?.message || "Error al guardar el evento. Intenta de nuevo.");
       setSaving(false);
       return;
     }
 
-    let saved = inserted as Event;
-
-    if (form.imageFile) {
-      const result = await uploadEventImage(form.imageFile, saved.id);
-      if ("error" in result) {
-        // El evento ya se guardo; solo fallo la imagen. Se avisa y se deja al
-        // usuario decidir en vez de cerrar el modal como si todo hubiera salido.
-        setSaveError(`${result.error} El evento se guardo sin imagen.`);
-        setSaving(false);
-        onSaved(saved);
-        return;
-      }
-      await supabase
-        .from("eventos")
-        .update({ image_url: result.url })
-        .eq("id", saved.id);
-      saved = { ...saved, image_url: result.url };
-    }
-
-    const pending = routes.filter((r) => r.file);
-    if (pending.length > 0) {
-      const uploaded: EventRoute[] = [];
-      const failed: string[] = [];
-
-      for (const { file, ...route } of routes) {
-        if (!file) {
-          uploaded.push(route);
-          continue;
-        }
-        const result = await uploadEventGpx(file, saved.id);
-        if ("error" in result) {
-          // Mismo criterio que con la imagen: el evento ya existe y la traza ya
-          // quedo guardada, asi que el mapa y el cartel funcionan; lo unico que
-          // falta es el archivo para descargar. Se sigue con las demas rutas en
-          // vez de abandonar a la primera.
-          failed.push(route.name);
-          uploaded.push(route);
-          continue;
-        }
-        uploaded.push({ ...route, url: result.url });
-      }
-
-      await supabase
-        .from("eventos")
-        .update({ routes: uploaded })
-        .eq("id", saved.id);
-      saved = { ...saved, routes: uploaded };
-
-      if (failed.length > 0) {
-        setSaveError(
-          `No se pudo subir el archivo de ${failed.join(", ")}. El evento se guardo y la ruta se ve en el mapa, pero no se puede descargar.`
-        );
-        setSaving(false);
-        onSaved(saved);
-        return;
-      }
-    }
-
+    setSavedId((row as Event).id);
+    const files = await saveEventFiles(row as Event, form.imageFile, routes);
+    onSaved(files.event);
     setSaving(false);
-    onSaved(saved);
+
+    if (files.errors.length > 0) {
+      setForm((f) => ({ ...f, imageFile: files.imageFile, routes: files.drafts }));
+      setSaveError(
+        `${files.errors.join(" ")} El evento si se guardo; toca Reintentar para subir lo que falta.`
+      );
+      return;
+    }
+
     onClose();
   }
 
@@ -498,7 +460,7 @@ export function EventModal({
             }}
             className="rounded-md px-3 py-2.5 font-[family-name:var(--font-display)] uppercase tracking-wide text-sm flex items-center justify-center gap-2 mt-1 disabled:cursor-not-allowed cursor-pointer"
           >
-            <Plus size={16} /> {saving ? "Guardando..." : "Guardar evento"}
+            <Plus size={16} /> {saving ? "Guardando..." : savedId ? "Reintentar" : "Guardar evento"}
           </button>
         </div>
       </div>

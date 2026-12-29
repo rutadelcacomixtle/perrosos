@@ -65,10 +65,12 @@ export async function uploadEventImage(
     contentType = "image/jpeg";
   }
 
-  const path = `${eventId}.${ext}`;
+  // Nombre nuevo en cada subida, igual que los .gpx. Con el nombre fijo,
+  // reemplazar la imagen exigia permiso de UPDATE en Storage (solo hay de INSERT
+  // y DELETE) y la URL no cambiaba, asi que el cache seguia sirviendo la vieja.
+  const path = `${eventId}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
 
   const { error } = await supabase.storage.from(BUCKET).upload(path, body, {
-    upsert: true,
     contentType,
   });
 
@@ -78,6 +80,17 @@ export async function uploadEventImage(
 
   const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
   return { url: data.publicUrl };
+}
+
+// Borra una imagen ya reemplazada. Si falla solo queda un archivo huerfano, que no
+// vale un error en pantalla: el evento ya apunta a la nueva.
+export async function removeEventImage(url: string): Promise<void> {
+  const path = url.split(`/object/public/${BUCKET}/`)[1]?.split("?")[0];
+  if (!path) return;
+  const { error } = await supabase.storage
+    .from(BUCKET)
+    .remove([decodeURIComponent(path)]);
+  if (error) console.error("No se pudo borrar la imagen anterior:", error.message);
 }
 
 // Un GPX de una rodada larga grabado a 1 Hz ronda 1-2 MB de XML; 10 MB deja
@@ -101,7 +114,6 @@ export async function uploadEventGpx(
   const path = `${eventId}-${crypto.randomUUID().slice(0, 8)}.gpx`;
 
   const { error } = await supabase.storage.from(BUCKET).upload(path, file, {
-    upsert: true,
     contentType: "application/gpx+xml",
   });
 

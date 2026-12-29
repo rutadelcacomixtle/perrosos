@@ -331,8 +331,17 @@ export function TrainingPlan({
             >
               <p className="text-sm" style={{ color: "#EDEFF2" }}>
                 El plan necesita <strong style={{ color: "#F3443F" }}>{plan.weeks} semanas</strong>{" "}
-                ({plan.blocks} bloques de 4 semanas). El mayor salto es {plan.driver}{" "}
-                (+{Math.round(Math.max(plan.dKm, plan.dElev, plan.dSpeed))}% aprox.). {plan.tone}
+                ({plan.blocks} bloques de 4 semanas).{" "}
+                {(plan.driverPct == null || plan.driverPct > 0) && (
+                  <>
+                    El mayor salto es {plan.driver}
+                    {plan.driverPct == null
+                      ? ", partiendo de cero"
+                      : ` (+${Math.round(plan.driverPct)}% aprox.)`}
+                    .{" "}
+                  </>
+                )}
+                {plan.tone}
               </p>
               <p className="text-xs mt-2" style={{ color: "#9BA3AC" }}>
                 Tiempo estimado para la ruta meta: ~{h}h {m}min, incluyendo {inputs.stopsGoal}h de paradas.

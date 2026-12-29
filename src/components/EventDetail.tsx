@@ -16,7 +16,9 @@ import {
 } from "lucide-react";
 import { SharePoster } from "./SharePoster";
 import { supabase } from "../lib/supabase";
-import { uploadEventImage, uploadEventGpx, gpxDownloadUrl } from "../lib/upload";
+import { gpxDownloadUrl } from "../lib/upload";
+import { saveEventFiles } from "../lib/eventFiles";
+import { setAttendance, applyAttendance } from "../lib/attendance";
 import { byDistanceDesc, routeColor } from "../lib/routeStyle";
 import { RouteSwatch } from "./RouteSwatch";
 import { RouteFields, type DraftRoute } from "./RouteFields";
@@ -24,7 +26,7 @@ import { formatLongDate, formatTime12 } from "../lib/format";
 import { MapPicker } from "./MapPicker";
 import { RouteMap } from "./RouteMap";
 import { TipoBadge } from "./EventCard";
-import type { EventWithAttendees, Event, EventRoute } from "../types";
+import type { EventWithAttendees, Event } from "../types";
 import type { User } from "@supabase/supabase-js";
 
 const DIFICULTADES = ["Facil", "Moderada", "Dificil"] as const;
@@ -34,6 +36,7 @@ interface EventDetailProps {
   event: EventWithAttendees;
   user: User;
   onClose: () => void;
+  /** Aplica lo guardado sin cerrar; el cierre lo pide el detalle con `onClose`. */
   onSaved: (event: Event) => void;
   onDeleted: () => void;
 }
@@ -67,6 +70,8 @@ export function EventDetail({
   const [routes, setRoutes] = useState<DraftRoute[]>(
     () => event.routes.map((r) => ({ ...r, file: null }))
   );
+  const [attendBusy, setAttendBusy] = useState(false);
+  const [attendError, setAttendError] = useState<string | null>(null);
   const [localAttendees, setLocalAttendees] = useState(event.attendees);
 
   const accent = event.type === "equipo" ? "#80C6FF" : "#F3443F";
@@ -79,29 +84,16 @@ export function EventDetail({
   const isAttending = localAttendees.some((a) => a.user_id === user.id);
 
   async function toggleAttend() {
-    if (isAttending) {
-      await supabase
-        .from("event_attendees")
-        .delete()
-        .eq("event_id", event.id)
-        .eq("user_id", user.id);
-      setLocalAttendees((prev) => prev.filter((a) => a.user_id !== user.id));
-    } else {
-      const name = user.user_metadata?.full_name || user.user_metadata?.name || user.email || "";
-      await supabase.from("profiles").upsert(
-        { id: user.id, display_name: name },
-        { onConflict: "id" }
-      );
-      await supabase.from("event_attendees").insert({
-        event_id: event.id,
-        user_id: user.id,
-        display_name: name,
-      });
-      setLocalAttendees((prev) => [
-        ...prev,
-        { event_id: event.id, user_id: user.id, display_name: name, avatar_url: null },
-      ]);
+    if (attendBusy) return;
+    setAttendBusy(true);
+    setAttendError(null);
+    const result = await setAttendance(event.id, user, !isAttending);
+    setAttendBusy(false);
+    if ("error" in result) {
+      setAttendError(result.error);
+      return;
     }
+    setLocalAttendees((prev) => applyAttendance(prev, user.id, result.attendee));
   }
 
   function handleImage(e: React.ChangeEvent<HTMLInputElement>) {
@@ -169,64 +161,21 @@ export function EventDetail({
       return;
     }
 
-    let saved = updated[0] as Event;
-
-    if (imageFile) {
-      const result = await uploadEventImage(imageFile, event.id);
-      if ("error" in result) {
-        // Los demas cambios ya se guardaron; solo fallo la imagen.
-        setError(`${result.error} El resto de los cambios si se guardaron.`);
-        setSaving(false);
-        onSaved(saved);
-        return;
-      }
-      await supabase
-        .from("eventos")
-        .update({ image_url: result.url })
-        .eq("id", event.id);
-      saved = { ...saved, image_url: result.url };
-    }
-
-    if (editRoutes.some((r) => r.file)) {
-      const uploaded: EventRoute[] = [];
-      const failed: string[] = [];
-
-      for (const { file, ...route } of editRoutes) {
-        if (!file) {
-          uploaded.push(route);
-          continue;
-        }
-        const result = await uploadEventGpx(file, event.id);
-        if ("error" in result) {
-          // Se sigue con las demas: la traza ya quedo guardada, asi que la ruta
-          // se ve en el mapa aunque falte el archivo para descargar.
-          failed.push(route.name);
-          uploaded.push(route);
-          continue;
-        }
-        uploaded.push({ ...route, url: result.url });
-      }
-
-      await supabase
-        .from("eventos")
-        .update({ routes: uploaded })
-        .eq("id", event.id);
-      saved = { ...saved, routes: uploaded };
-      setRoutes(uploaded.map((r) => ({ ...r, file: null })));
-
-      if (failed.length > 0) {
-        setError(
-          `No se pudo subir el archivo de ${failed.join(", ")}. El resto de los cambios si se guardaron.`
-        );
-        setSaving(false);
-        onSaved(saved);
-        return;
-      }
-    }
-
+    const files = await saveEventFiles(updated[0] as Event, imageFile, editRoutes);
+    setImageFile(files.imageFile);
+    setRoutes(files.drafts);
+    onSaved(files.event);
     setSaving(false);
-    setEditing(false);
-    onSaved(saved);
+
+    // Con errores se queda en edicion: cerrar aqui se llevaba el mensaje.
+    if (files.errors.length > 0) {
+      setError(
+        `${files.errors.join(" ")} El resto de los cambios si se guardo; toca Guardar para reintentar.`
+      );
+      return;
+    }
+
+    onClose();
   }
 
   async function handleDelete() {
@@ -671,6 +620,7 @@ export function EventDetail({
 
             <button
               onClick={toggleAttend}
+              disabled={attendBusy}
               className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-[family-name:var(--font-display)] uppercase tracking-wide cursor-pointer"
               style={{
                 background: isAttending ? accent : "transparent",
@@ -680,6 +630,14 @@ export function EventDetail({
             >
               {isAttending ? <><Check size={16} /> Voy a asistir</> : "Asistiré"}
             </button>
+            {attendError && (
+              <p
+                className="text-xs px-3 py-2 rounded-lg"
+                style={{ background: "#2a1a1a", color: "#ff6b6b" }}
+              >
+                {attendError}
+              </p>
+            )}
 
             {localAttendees.length > 0 && (
               <div

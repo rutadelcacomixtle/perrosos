@@ -30,16 +30,18 @@ export interface PlanResult {
   dElev: number;
   dSpeed: number;
   driver: string;
+  /** Salto del factor que manda, sin ponderar. `null` si se parte de cero. */
+  driverPct: number | null;
   tone: string;
 }
 
+// El bloque final se llama siempre "Consolidación" y se agrega aparte.
 const BLOCK_NAMES = [
   "Base",
   "Volumen",
   "Desnivel",
   "Distancia",
   "Ritmo meta",
-  "Consolidación",
   "Ajuste fino",
 ];
 
@@ -51,9 +53,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(Math.max(v, lo), hi);
 }
 
+// Por debajo de esto el desnivel de partida no sirve como base de un porcentaje:
+// con 0 m se divide entre cero, y con 10 m cualquier meta es un salto de miles.
+const MIN_ELEV_BASE = 100;
+
 export function buildPlan(d: PlanInputs): PlanResult {
   const dKm = (d.kmGoal - d.kmNow) / d.kmNow * 100;
-  const dElev = (d.elevGoal - d.elevNow) / d.elevNow * 100;
+  const dElev = (d.elevGoal - d.elevNow) / Math.max(d.elevNow, MIN_ELEV_BASE) * 100;
   const dSpeed = (d.speedGoal - d.speedNow) / d.speedNow * 100;
   const speedWeighted = dSpeed * 1.4;
   const maxDelta = Math.max(dKm, dElev, speedWeighted);
@@ -106,16 +112,22 @@ export function buildPlan(d: PlanInputs): PlanResult {
   let driver = "la distancia";
   if (top.key === "elev") driver = "el desnivel";
   if (top.key === "speed") driver = "la velocidad";
+  let driverPct: number | null = dKm;
+  if (top.key === "speed") driverPct = dSpeed;
+  if (top.key === "elev") {
+    driverPct = d.elevNow > 0 ? ((d.elevGoal - d.elevNow) / d.elevNow) * 100 : null;
+  }
 
   let tone: string;
-  if (maxDelta > 80)
+  if (maxDelta <= 0) tone = "Ya ruedas al nivel de la meta: el plan sirve para mantenerlo.";
+  else if (maxDelta > 80)
     tone =
       "Es un salto muy ambicioso — considera extender el plan o ajustar la meta a medio camino si en el bloque intermedio no van cómodos.";
   else if (maxDelta > 50)
     tone = "Es un salto ambicioso pero alcanzable con constancia en las tres salidas semanales.";
   else tone = "Es un salto moderado — con el volumen semanal recomendado debería sentirse progresivo.";
 
-  return { weeks, blocks, buildBlocks, series, dKm, dElev, dSpeed, driver, tone };
+  return { weeks, blocks, buildBlocks, series, dKm, dElev, dSpeed, driver, driverPct, tone };
 }
 
 export function estimatedTotalHours(d: PlanInputs): number {
@@ -123,7 +135,7 @@ export function estimatedTotalHours(d: PlanInputs): number {
 }
 
 export function weeklyRides(block: PlanBlock): { aKm: number; aElev: number; bKm: number; bElev: number } {
-  const ratio = block.peak.elev / block.peak.km;
+  const ratio = block.peak.km > 0 ? block.peak.elev / block.peak.km : 0;
   const aKm = clamp(roundTo(block.peak.km * 0.22, 5), 10, 40);
   const aElev = Math.max(roundTo(aKm * ratio * 1.3, 25), 100);
   const bKm = clamp(roundTo(block.peak.km * 0.33, 5), 15, 50);
