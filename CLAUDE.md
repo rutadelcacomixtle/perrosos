@@ -24,7 +24,24 @@ Tailwind v4 + Supabase** (auth por email/contraseña, Postgres con RLS, Storage 
 imágenes y Realtime para sincronizar entre dispositivos).
 
 `npm run dev` levanta en el puerto 5173. `npm run build` corre `tsc -b && vite build`;
-ambos pasan limpios. No hay tests ni ESLint configurado.
+ambos pasan limpios (el aviso de chunk > 500 kB es conocido, ver pendientes). No hay
+tests ni ESLint configurado: **la única verificación automática es el build**, así que
+los cambios de interfaz hay que mirarlos en el navegador.
+
+### Rutas y navegación
+No hay router. Todo es estado de `App.tsx` más dos hashes, que se resuelven **antes**
+del muro de login y por eso funcionan sin sesión:
+
+| Hash | Pantalla | Cómo se llega |
+|---|---|---|
+| `#insignias` | `BadgeStudio` | solo escribiendo la URL (herramienta de administrador) |
+| `#plan` | `TrainingPlan` | botón del portapapeles en el header |
+
+El gesto "atrás" se maneja con una entrada centinela en el historial y un listener de
+`popstate` que cierra detalle, perfil o modal, y si no hay nada abierto pide repetir el
+gesto para salir. **Cualquier pantalla nueva tiene que sumarse a ese handler** (vía
+`stateRef`). Ojo: asignar `location.hash` también dispara `popstate`, y `#plan` todavía
+no lo contempla (ver problemas conocidos).
 
 ### Estructura
 ```
@@ -40,6 +57,7 @@ src/
   lib/gpx.ts            parsea GPX, calcula distancia/desnivel y remuestrea
   lib/tiles.ts          teselas Leaflet: oscuras y Outdoors, casing y backdrop
   lib/routeStyle.ts     paleta de las rutas y orden por distancia
+  lib/trainingPlan.ts   cálculo del plan de entrenamiento (funciones puras)
   lib/geolocation.ts    opciones del watch, errores y distancia a la traza
   lib/badges/catalog.ts catálogo declarativo de insignias y metales
   lib/badges/paw.ts     pata de oso y símbolos, dibujados en canvas
@@ -47,8 +65,9 @@ src/
   types/index.ts        Event, EventAttendee, EventWithAttendees, Profile
   components/
     BadgeStudio.tsx     generador de insignias (ruta #insignias)
+    TrainingPlan.tsx    calculadora de plan de entrenamiento (ruta #plan)
     AuthScreen.tsx      login / registro
-    Header.tsx          logo, título, avatar + ElevationDivider
+    Header.tsx          logo, título, botón del plan, avatar + ElevationDivider
     Calendar.tsx        grid mensual, swipe para cambiar de mes
     EventCard.tsx       Sticker (miniatura rotada) y TipoBadge
     EventModal.tsx      alta de evento al tocar un día
@@ -59,6 +78,7 @@ src/
     RouteSwatch.tsx     la línea de color de una ruta, para las leyendas
     SharePoster.tsx     vista previa del cartel + compartir / descargar
     ProfileScreen.tsx   perfil y cerrar sesión
+img/                    trazado viejo del logo; nada lo usa
 supabase/*.sql          migración inicial + parches sueltos (ver abajo)
 supabase/functions/     Edge Functions (resolve-maps-link)
 tools/logo/             genera el logo y los iconos (ver su README)
@@ -76,7 +96,8 @@ falta.
   `@theme` dentro de `src/index.css`).
 - **Convención de color heredada del prototipo**: todos los colores van en
   `style={{}}` inline con el hex literal. Las variables de `@theme` en `index.css`
-  están definidas pero **ningún componente las usa todavía**. Al tocar un componente,
+  están definidas pero **ningún componente usa las de color todavía** (las de fuente
+  sí). Al tocar un componente,
   respeta el estilo inline existente salvo que se decida migrar todo de una vez.
 - **Leaflet** por npm (`leaflet` + `leaflet-rotate` para rotar con dos dedos en
   fullscreen), importado dinámicamente (`await import("leaflet")`) para que quede en
@@ -297,8 +318,24 @@ no asistencia real, así que la base no sabe quién fue de verdad a una rodada.
   `document.fonts.load()` o sale en Arial, y el sticker se dibuja **antes** de
   tocar "Compartir" porque iOS exige que el gesto siga vivo.
 - **Al descargar, no revocar el object URL en la misma línea que el `click()`**:
-  cancela la descarga cuando el navegador todavía no la empezó, y con las 26
+  cancela la descarga cuando el navegador todavía no la empezó, y con las 34
   seguidas pasa siempre. El enlace además tiene que estar en el documento.
+
+### Plan de entrenamiento
+Calculadora en `#plan`: a partir de lo que ruedas hoy y de una meta (km, desnivel,
+velocidad) arma bloques de 4 semanas. El cálculo son funciones puras en
+`lib/trainingPlan.ts`; `TrainingPlan.tsx` solo pinta y guarda.
+
+- **No toca la base.** Los valores y los bloques completados viven en `localStorage`
+  (`mtbPlanInputs`, `mtbPlanProgress`): son por dispositivo, no por cuenta. El progreso
+  se guarda junto con los inputs y se descarta si estos cambian.
+- **Duración**: entre 12 y 28 semanas, en múltiplos de 4, según el salto más grande. La
+  velocidad pesa 1.4 en esa comparación.
+- **La meta se puede tomar de un evento próximo**: en equipo usa `distance`/`elevation`;
+  en comunidad, la ruta más larga.
+- **"Usar promedio de mis rodadas" promedia todas las rodadas de equipo** con datos,
+  incluidas las futuras y aquellas a las que el usuario no fue. El nombre promete más de
+  lo que hace, por la misma razón que las insignias: la base no guarda asistencia real.
 
 ### El logo
 `public/perrosos-logo.svg`, `icon.svg` e `icon-maskable.svg` **se generan**, no se
@@ -350,17 +387,26 @@ Realtime está habilitado en `eventos` y `event_attendees`; `App.tsx` se suscrib
 ambas. Alta y edición además aplican el cambio de forma optimista con `upsertEvent`,
 que deduplica por id — así la app no depende de que el canal esté vivo.
 
-> **Cuidado con las migraciones.** No se usa el CLI de Supabase; los `.sql` se
-> corrieron a mano en el SQL Editor. `migration.sql` por sí solo **no** reproduce la
-> base actual: le faltan las columnas de `fix-attendees-columns.sql`, la policy de
-> `fix-profiles-insert.sql` y los `GRANT` de `fix-grants.sql` (sin esos GRANT, RLS no
-> deja hacer nada) y `add-gpx.sql` + `add-routes.sql` + `drop-gpx-columns.sql`.
-> Para levantar un proyecto nuevo hay que correr los nueve archivos en orden. Consolidarlos en un solo
-> `schema.sql` idempotente es tarea pendiente.
+> **Cuidado con las migraciones.** No se usa el CLI de Supabase para esto; los `.sql`
+> se corren a mano en el SQL Editor. `migration.sql` por sí solo **no** reproduce la
+> base actual. Orden para un proyecto nuevo:
 >
-> Ojo con el orden al desplegar: el insert de `EventModal` manda `gpx_url` y
-> `gpx_track` siempre, así que el SQL tiene que correrse **antes** de que el
-> código llegue a producción o el alta de eventos falla.
+> 1. `migration.sql`
+> 2. `fix-attendees-columns.sql`: `display_name` y `avatar_url` en asistentes
+> 3. `fix-auth.sql`: permisos de `profiles` y trigger recreado
+> 4. `fix-profiles-insert.sql`: policy de insert
+> 5. `fix-grants.sql`: sin estos GRANT, RLS no deja hacer nada
+> 6. `enable-realtime.sql`: `migration.sql` ya agregó `eventos` a la publicación, así
+>    que aquí esa línea falla por duplicada; correr solo la de `event_attendees`
+> 7. `add-routes.sql`
+>
+> `add-gpx.sql` y `drop-gpx-columns.sql` se cancelan entre sí y se pueden saltar.
+> Producción ya tiene `routes` y ya no tiene `gpx_url` (verificado el 2026-12-28).
+> Consolidar todo en un `schema.sql` idempotente es tarea pendiente.
+>
+> **Orden al desplegar columnas**: para agregar, el SQL va **antes** del push, porque el
+> alta manda todas las columnas y falla si falta una. Para quitar, al revés: primero se
+> despliega el código que ya no la usa y después se borra.
 
 ## Paleta de colores
 | Uso | Hex |
@@ -424,23 +470,47 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
   castigo, quitarla antes que suavizarla.
 
 ## Problemas conocidos pendientes
-Revisión completa hecha el 2026-08-04; se corrigió todo lo que salió de ella salvo lo
-que sigue.
+Revisado contra el código el 2026-12-28.
 
-1. **Sin ESLint**: no hay configuración, y quedan comentarios
-   `// eslint-disable-next-line react-hooks/exhaustive-deps` en `App.tsx` y
-   `MapPicker.tsx` que no hacen nada hasta que se configure.
-2. **Sin tests** de ningún tipo.
-3. **Las variables de `@theme` siguen sin usarse**: decidir si se migra todo el color
-   inline a clases de Tailwind o si se quitan del CSS. Mientras tanto, no mezclar.
-4. **`event_attendees.display_name` está desnormalizado** y no se actualiza si el
-   usuario cambia su nombre en `profiles`.
-5. **No se puede quitar una imagen ya subida**, solo reemplazarla por otra. Lo
-   mismo con el GPX.
-6. **`App.tsx` trae `routes` completo de todos los eventos** con su `select("*")`.
-   Son ~3 kB por ruta, y una carrera con tres rutas son ~9 kB; con muchos eventos
-   habrá que pasar a una lista explícita de columnas y cargar las trazas solo al
-   abrir el detalle.
+### Errores
+1. **"Atrás" no cierra `#plan`.** Al abrirlo, el cambio de hash dispara `popstate` y el
+   handler de `App.tsx` lo cuenta como primer gesto de salida; un "atrás" en los 2.5 s
+   siguientes saca de la app. Después, el gesto tampoco cierra el plan, y el aviso
+   "Desliza de nuevo para salir" no se ve porque se pinta en la pantalla principal.
+2. **El plan falla con desnivel actual 0**, que la validación acepta: divide entre cero y
+   muestra "+Infinity%", o `NaN` y ningún bloque si la meta también es 0.
+3. **Los planes de 28 semanas traen dos bloques "Consolidación"** seguidos, y el
+   porcentaje del resumen puede no ser el del factor que nombra (uno va ponderado, el
+   otro no).
+4. **El error de subida al editar un evento nunca se ve**: `EventDetail` pone el mensaje y
+   luego llama a `onSaved`, que en `App.tsx` cierra el detalle.
+5. **Reintentar tras un fallo de subida en el alta duplica el evento**: ya se insertó,
+   pero el modal sigue abierto y "Guardar" vuelve a insertar.
+6. **`toggleAttend` ignora los errores** (en `App.tsx` y en `EventDetail.tsx`, que lo
+   tienen duplicado): si la escritura falla, la interfaz dice "Voy" igual.
+7. **Reemplazar una imagen puede fallar o verse vieja** (sin comprobar en producción): se
+   sube con `upsert` al mismo nombre, los `.sql` no traen policy de UPDATE para
+   `storage.objects`, y la URL no cambia, así que el caché puede servir la anterior.
+
+### Limitaciones y deuda
+8. **Sin ESLint**: los comentarios `eslint-disable-next-line` de `App.tsx` y
+   `MapPicker.tsx` no hacen nada hasta que se configure.
+9. **Sin tests** de ningún tipo. `trainingPlan.ts`, `googleMaps.ts` y `gpx.ts` son los
+   candidatos obvios para empezar.
+10. **Las variables de color de `@theme` solo las usa `index.css`**, no los componentes:
+    decidir si se migra el color inline a clases o se queda así. Mientras tanto, no
+    mezclar. Las de fuente sí se usan en todos lados.
+11. **`event_attendees.display_name` está desnormalizado** y no se actualiza si el
+    usuario cambia su nombre en `profiles`.
+12. **No se puede quitar una imagen ya subida**, solo reemplazarla. Quitar una ruta sí se
+    puede, pero su `.gpx` se queda huérfano en Storage.
+13. **`App.tsx` trae `routes` completo de todos los eventos**, pasados incluidos, con su
+    `select("*")`. Son ~3 kB por ruta; con muchos eventos habrá que listar columnas y
+    cargar las trazas al abrir el detalle.
+14. **El chunk principal pesa 538 kB** (153 kB gzip). `BadgeStudio` y `TrainingPlan` se
+    cargan siempre aunque casi nadie los abra; con `React.lazy` saldrían de ahí.
+15. **Versiones mayores atrasadas**: vite, typescript, lucide-react, plugin-react y
+    leaflet-rotate. La última es la delicada, porque parchea Leaflet globalmente.
 
 ## Despliegue
 **Vercel está conectado al repo desde su panel**, no por archivos: no hay

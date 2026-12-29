@@ -1,5 +1,5 @@
 // Generador de insignias. Las insignias se reparten a mano, asi que esta
-// pantalla no muestra el progreso de nadie: solo dibuja las 26 variantes y las
+// pantalla no muestra el progreso de nadie: solo dibuja las 34 variantes y las
 // exporta como sticker para que el administrador las mande por WhatsApp.
 //
 // No cuelga del header a proposito. Se abre con la ruta #insignias y no toca
@@ -42,7 +42,7 @@ function download(blob: Blob, name: string) {
   a.click();
   a.remove();
   // Revocar en la misma linea que el click cancela la descarga cuando el
-  // navegador todavia no la empezo, que es justo lo que pasa con las 26
+  // navegador todavia no la empezo, que es justo lo que pasa con las 34
   // seguidas. Se libera despues.
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
@@ -287,7 +287,7 @@ export function BadgeStudio({ onClose }: { onClose: () => void }) {
           : badgeFileName(variant).replace(/\.webp$/, ".png");
         download(blob, name);
         // Los navegadores cancelan las descargas en rafaga; con una pausa entre
-        // archivos pasan las 26.
+        // archivos pasan las 34.
         await new Promise((r) => setTimeout(r, 350));
       }
     } catch (e) {
