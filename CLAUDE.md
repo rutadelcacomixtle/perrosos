@@ -82,6 +82,23 @@ resto del estado, así que al entrar se vuelve al mismo evento o al mismo día.
 - **`user` puede ser `null`** en `Header` y `EventDetail`: no asumir que hay sesión.
 - Al tocar un día, un visitante ve `GuestDay` y un usuario ve `EventModal`.
 
+### Correos de la cuenta y nombre
+- **Recuperar contraseña**: "Olvidé mi contraseña" manda un enlace que vuelve a
+  `/?recuperar=1` (más `evento=<id>` si había uno abierto) y abre `AuthScreen` en modo
+  `new-password`. El enlace ya inicia sesión, así que saltarse ese paso deja a la persona
+  dentro con la contraseña vieja.
+- **`lib/authLink.ts` tiene que evaluarse antes de `createClient`**, que consume el hash.
+  No se usa el evento `PASSWORD_RECOVERY` porque también llega a las demás pestañas.
+- **El dominio debe estar permitido en Supabase** (Authentication > URL Configuration).
+  Producción lo está (verificado); `localhost` no, así que un correo pedido desde local
+  regresa a producción.
+- **Sin SMTP propio, Supabase solo manda correos a los miembros del proyecto**, y unos
+  pocos por hora. Aplica igual a los de confirmación de cuenta.
+- **El nombre que ven los demás sale de `profiles`**; `event_attendees.display_name` es
+  una copia de cuando se confirmó y solo sirve de respaldo. `ensureProfile` nunca pisa un
+  perfil existente: otro dispositivo puede traer el nombre anterior en su sesión.
+- Los errores de Supabase Auth llegan en inglés; `lib/authErrors.ts` los traduce por código.
+
 ### Estructura
 ```
 src/
@@ -92,6 +109,9 @@ src/
   lib/upload.ts         compresión y subida de imágenes a Storage
   lib/eventFiles.ts     sube imagen y GPX de un evento ya guardado (alta y edición)
   lib/eventLink.ts      enlace propio de cada evento (?evento=<id>)
+  lib/authLink.ts       lee los enlaces de correo de Supabase al cargar
+  lib/authErrors.ts     errores de cuenta en español
+  lib/profile.ts        nombre del usuario: leer, crear perfil, cambiar
   lib/attendance.ts     confirmar y cancelar asistencia
   lib/format.ts         todayKey, formatLongDate, formatTime12
   lib/googleMaps.ts     coordenadas y nombre desde un enlace de Google Maps
@@ -109,7 +129,7 @@ src/
   components/
     BadgeStudio.tsx     generador de insignias (ruta #insignias)
     TrainingPlan.tsx    calculadora de plan de entrenamiento (ruta #plan)
-    AuthScreen.tsx      login / registro
+    AuthScreen.tsx      login, registro y recuperar contraseña
     Header.tsx          logo, título, botón del plan, avatar + ElevationDivider
     Calendar.tsx        grid mensual, swipe para cambiar de mes
     EventCard.tsx       Sticker (miniatura rotada) y TipoBadge
@@ -121,7 +141,7 @@ src/
     RouteMap.tsx        mapa de las trazas, compacto + pantalla completa
     RouteSwatch.tsx     la línea de color de una ruta, para las leyendas
     SharePoster.tsx     vista previa del cartel + compartir / descargar
-    ProfileScreen.tsx   perfil y cerrar sesión
+    ProfileScreen.tsx   perfil, editar nombre y cerrar sesión
 img/                    trazado viejo del logo; nada lo usa
 middleware.ts           vista previa de enlaces, corre en Vercel (ver abajo)
 vercel.json             solo la configuración del optimizador de imágenes
@@ -533,7 +553,7 @@ Sobre acento rojo el texto va **blanco** (`#EDEFF2`); sobre acento azul va **osc
   castigo, quitarla antes que suavizarla.
 
 ## Problemas conocidos pendientes
-Revisado contra el código el 2026-12-28.
+Revisado contra el código el 2026-12-29.
 
 1. **Sin ESLint**: los comentarios `eslint-disable-next-line` de `App.tsx` y
    `MapPicker.tsx` no hacen nada hasta que se configure.
@@ -542,16 +562,14 @@ Revisado contra el código el 2026-12-28.
 3. **Las variables de color de `@theme` solo las usa `index.css`**, no los componentes:
     decidir si se migra el color inline a clases o se queda así. Mientras tanto, no
     mezclar. Las de fuente sí se usan en todos lados.
-4. **`event_attendees.display_name` está desnormalizado** y no se actualiza si el
-    usuario cambia su nombre en `profiles`.
-5. **No se puede quitar una imagen ya subida**, solo reemplazarla. Quitar una ruta sí se
+4. **No se puede quitar una imagen ya subida**, solo reemplazarla. Quitar una ruta sí se
     puede, pero su `.gpx` se queda huérfano en Storage.
-6. **`App.tsx` trae `routes` completo de todos los eventos**, pasados incluidos, con su
+5. **`App.tsx` trae `routes` completo de todos los eventos**, pasados incluidos, con su
     `select("*")`. Son ~3 kB por ruta; con muchos eventos habrá que listar columnas y
     cargar las trazas al abrir el detalle.
-7. **El chunk principal pesa ~570 kB** (~163 kB gzip). `BadgeStudio` y `TrainingPlan` se
+6. **El chunk principal pesa ~573 kB** (~165 kB gzip). `BadgeStudio` y `TrainingPlan` se
     cargan siempre aunque casi nadie los abra; con `React.lazy` saldrían de ahí.
-8. **Versiones mayores atrasadas**: vite, typescript, lucide-react, plugin-react y
+7. **Versiones mayores atrasadas**: vite, typescript, lucide-react, plugin-react y
     leaflet-rotate. La última es la delicada, porque parchea Leaflet globalmente.
 
 ## Despliegue
@@ -571,9 +589,6 @@ supabase functions deploy resolve-maps-link --project-ref yqeynaclhnibouvkgpqk
 Si `resolve-maps-link` no está desplegada, la app no se rompe: los enlaces largos
 de Google Maps siguen funcionando y los cortos muestran el mensaje de error de
 siempre.
-
-## Pendientes de producto
-1. Editar el nombre desde el perfil y recuperación de contraseña — ninguno existe.
 
 ## Contexto del autor
 Proyecto personal/de equipo en México (Puebla), fuera del trabajo de FactoR[i]zando

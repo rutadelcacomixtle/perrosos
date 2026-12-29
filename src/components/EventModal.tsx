@@ -3,6 +3,7 @@ import { Plus, X, Image as ImageIcon, Users } from "lucide-react";
 import { MapPicker } from "./MapPicker";
 import { Sticker, TipoBadge } from "./EventCard";
 import { supabase } from "../lib/supabase";
+import { ensureProfile } from "../lib/profile";
 import { saveEventFiles } from "../lib/eventFiles";
 import { RouteFields, type DraftRoute } from "./RouteFields";
 import type { EventWithAttendees, EventType, Event, EventRoute } from "../types";
@@ -119,16 +120,7 @@ export function EventModal({
     }
 
     // Ensure profile exists (for users who signed up before the trigger fix)
-    const { error: profileError } = await supabase
-      .from("profiles")
-      .upsert(
-        { id: userId, display_name: userData.user?.user_metadata?.full_name || userData.user?.user_metadata?.name || null },
-        { onConflict: "id" }
-      );
-
-    if (profileError) {
-      console.error("Error upserting profile:", profileError.message);
-    }
+    await ensureProfile(userData.user!);
 
     const newEvent = {
       date: dateKey,

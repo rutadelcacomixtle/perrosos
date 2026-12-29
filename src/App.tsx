@@ -4,6 +4,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import { todayKey, formatLongDate, formatTime12 } from "./lib/format";
 import { setAttendance, applyAttendance } from "./lib/attendance";
+import { authLink } from "./lib/authLink";
 import { cleanUrl, eventIdFromUrl, syncEventUrl } from "./lib/eventLink";
 import { AuthScreen } from "./components/AuthScreen";
 import { Header, ElevationDivider } from "./components/Header";
@@ -15,7 +16,7 @@ import { EventDetail } from "./components/EventDetail";
 import { ProfileScreen } from "./components/ProfileScreen";
 import { BadgeStudio } from "./components/BadgeStudio";
 import { TrainingPlan } from "./components/TrainingPlan";
-import type { EventWithAttendees, Event } from "./types";
+import type { EventWithAttendees, Event, EventAttendee } from "./types";
 
 const INITIAL_VISIBLE = 3;
 
@@ -26,6 +27,11 @@ const STUDIO_HASH = "#insignias";
 const PLAN_HASH = "#plan";
 const SCREEN_HASHES = [STUDIO_HASH, PLAN_HASH];
 
+const EXPIRED_LINK = {
+  recovery: "El enlace ya venció o ya se usó. Pide otro aquí.",
+  confirm: "El enlace ya venció o ya se usó. Si ya confirmaste tu cuenta, inicia sesión.",
+};
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   // `user` en null es ambiguo: significa "no hay sesion" y tambien "todavia no
@@ -35,7 +41,17 @@ export default function App() {
   // Para que se pide la cuenta. El calendario se ve sin sesion; el login solo
   // aparece cuando alguien quiere hacer algo que la necesita. No se limpia nada
   // mas al abrirlo, asi que al entrar se vuelve justo a donde se estaba.
-  const [loginReason, setLoginReason] = useState<string | null>(null);
+  const [loginReason, setLoginReason] = useState<string | null>(() =>
+    authLink === "recovery-expired" || authLink === "confirm-expired"
+      ? "confirmar tu asistencia"
+      : null
+  );
+  // Se llego con el enlace del correo de recuperacion y falta elegir contraseña.
+  const [recovering, setRecovering] = useState(authLink === "recovery");
+  // Que enlace de correo llego vencido; se olvida al cerrar el login.
+  const [expiredLink, setExpiredLink] = useState<keyof typeof EXPIRED_LINK | null>(() =>
+    authLink === "recovery-expired" ? "recovery" : authLink === "confirm-expired" ? "confirm" : null
+  );
   const [authReady, setAuthReady] = useState(false);
   const [events, setEvents] = useState<EventWithAttendees[]>([]);
   const [modalDate, setModalDate] = useState<string | null>(null);
@@ -52,8 +68,8 @@ export default function App() {
   const [hash, setHash] = useState(() => window.location.hash);
   const backSwipeCountRef = useRef(0);
   const backSwipeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const stateRef = useRef({ hash, loginReason, selectedEvent, showProfile, modalDate });
-  stateRef.current = { hash, loginReason, selectedEvent, showProfile, modalDate };
+  const stateRef = useRef({ hash, recovering, loginReason, selectedEvent, showProfile, modalDate });
+  stateRef.current = { hash, recovering, loginReason, selectedEvent, showProfile, modalDate };
 
   useEffect(() => {
     // Espera a la sesion porque el enlace de confirmacion de correo trae el token
@@ -67,7 +83,7 @@ export default function App() {
     history.pushState({ screen: "home" }, "", entryUrl);
 
     const onPopState = () => {
-      const { hash: openHash, loginReason: login, selectedEvent: sel, showProfile: prof, modalDate: mod } = stateRef.current;
+      const { hash: openHash, recovering: recov, loginReason: login, selectedEvent: sel, showProfile: prof, modalDate: mod } = stateRef.current;
 
       // Escribir un hash a mano tambien dispara popstate, pero es una entrada
       // nueva y no un "atras": la abre el listener de hashchange.
@@ -76,9 +92,13 @@ export default function App() {
       if (SCREEN_HASHES.includes(openHash)) {
         history.pushState({ screen: "home" }, "", cleanUrl());
         setHash("");
+      } else if (recov) {
+        history.pushState({ screen: "home" }, "");
+        setRecovering(false);
       } else if (login) {
         history.pushState({ screen: "home" }, "");
         setLoginReason(null);
+        setExpiredLink(null);
       } else if (sel) {
         history.pushState({ screen: "home" }, "");
         setSelectedEvent(null);
@@ -141,9 +161,21 @@ export default function App() {
   const userId = user?.id;
 
   useEffect(() => {
-    if (userId) setLoginReason(null);
-    else setShowProfile(false);
+    if (userId) {
+      setLoginReason(null);
+      setExpiredLink(null);
+    } else {
+      setShowProfile(false);
+    }
   }, [userId]);
+
+  // El enlace parecia bueno pero Supabase no abrio la sesion.
+  useEffect(() => {
+    if (!authReady || userId || !recovering) return;
+    setRecovering(false);
+    setExpiredLink("recovery");
+    setLoginReason("confirmar tu asistencia");
+  }, [authReady, userId, recovering]);
 
   const fetchEvents = useCallback(async () => {
     setLoading(true);
@@ -170,7 +202,7 @@ export default function App() {
       // (restrict-anon-names.sql) y pedirlos haria fallar la carga.
       .select(
         (userId
-          ? "event_id, user_id, display_name, avatar_url"
+          ? "event_id, user_id, display_name, avatar_url, profiles(display_name)"
           : "event_id, user_id") as "event_id, user_id, display_name, avatar_url"
       )
       .in("event_id", eventIds);
@@ -181,8 +213,13 @@ export default function App() {
       return;
     }
 
-    const attendeesByEvent: Record<string, typeof attendeesRows> = {};
-    for (const row of attendeesRows ?? []) {
+    // El nombre bueno es el del perfil; el de la fila es una copia de cuando se
+    // confirmo y no cambia si la persona se renombra.
+    const rows = (attendeesRows ?? []) as (EventAttendee & {
+      profiles?: { display_name: string | null } | null;
+    })[];
+    const attendeesByEvent: Record<string, typeof rows> = {};
+    for (const row of rows) {
       (attendeesByEvent[row.event_id] ??= []).push(row);
     }
 
@@ -196,7 +233,7 @@ export default function App() {
       attendees: (attendeesByEvent[e.id] ?? []).map((a) => ({
         event_id: a.event_id,
         user_id: a.user_id,
-        display_name: a.display_name ?? null,
+        display_name: a.profiles?.display_name || a.display_name || null,
         avatar_url: a.avatar_url ?? null,
       })),
     }));
@@ -225,7 +262,7 @@ export default function App() {
     if (authReady && !linkedEventId) syncEventUrl(openEventId);
     // `hash` y `loginReason` van porque cerrarlos con "atras" cambia la barra
     // aunque el evento abierto siga siendo el mismo.
-  }, [authReady, linkedEventId, openEventId, hash, loginReason]);
+  }, [authReady, linkedEventId, openEventId, hash, loginReason, recovering]);
 
   // Alta y edicion aplican el cambio de inmediato en vez de esperar el evento de
   // realtime; si el canal se cae, el usuario igual ve lo que acaba de guardar.
@@ -381,8 +418,31 @@ export default function App() {
     );
   }
 
+  if (user && recovering) {
+    return (
+      <AuthScreen
+        key="new-password"
+        reason=""
+        initialMode="new-password"
+        accountEmail={user.email}
+        onBack={() => setRecovering(false)}
+      />
+    );
+  }
+
   if (!user && loginReason) {
-    return <AuthScreen reason={loginReason} onBack={() => setLoginReason(null)} />;
+    return (
+      <AuthScreen
+        reason={loginReason}
+        initialMode={expiredLink === "recovery" ? "forgot" : "login"}
+        initialError={expiredLink && EXPIRED_LINK[expiredLink]}
+        eventId={openEventId}
+        onBack={() => {
+          setLoginReason(null);
+          setExpiredLink(null);
+        }}
+      />
+    );
   }
 
   async function toggleAttend(e: EventWithAttendees) {
@@ -415,7 +475,20 @@ export default function App() {
         style={{ background: "#0e0f11", color: "#EDEFF2", minHeight: "100vh" }}
         className="w-full flex justify-center"
       >
-        <ProfileScreen user={user} onBack={() => setShowProfile(false)} />
+        <ProfileScreen
+          user={user}
+          onBack={() => setShowProfile(false)}
+          onNameSaved={(name) =>
+            setEvents((prev) =>
+              prev.map((ev) => ({
+                ...ev,
+                attendees: ev.attendees.map((a) =>
+                  a.user_id === user.id ? { ...a, display_name: name } : a
+                ),
+              }))
+            )
+          }
+        />
       </div>
     );
   }

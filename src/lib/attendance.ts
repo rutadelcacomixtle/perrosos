@@ -1,5 +1,6 @@
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
+import { displayNameOf, ensureProfile } from "./profile";
 import type { EventAttendee } from "../types";
 
 export type AttendanceResult = { attendee: EventAttendee | null } | { error: string };
@@ -31,14 +32,11 @@ export async function setAttendance(
     return { attendee: null };
   }
 
-  const name =
-    user.user_metadata?.full_name || user.user_metadata?.name || user.email || "";
+  const name = displayNameOf(user) || user.email || "";
 
   // Sin perfil el insert de abajo falla por la llave foranea, asi que un error
   // aqui no hace falta reportarlo aparte.
-  await supabase
-    .from("profiles")
-    .upsert({ id: user.id, display_name: name }, { onConflict: "id" });
+  await ensureProfile(user);
 
   const { error } = await supabase.from("event_attendees").insert({
     event_id: eventId,
