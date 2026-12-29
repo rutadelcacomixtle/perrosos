@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "images": {
+    "sizes": [1200],
+    "qualities": [75],
+    "minimumCacheTTL": 2678400,
+    "remotePatterns": [
+      {
+        "protocol": "https",
+        "hostname": "yqeynaclhnibouvkgpqk.supabase.co",
+        "pathname": "^/storage/v1/object/public/event-images/.*$"
+      }
+    ]
+  }
+}

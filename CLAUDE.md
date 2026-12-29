@@ -51,6 +51,24 @@ enlace se espera a los datos con el splash (`linkedEventId`) y, si el evento ya 
 se avisa y queda el calendario. Va en la query porque el hash nunca llega al servidor y
 una ruta `/evento/<id>` necesitaría un rewrite en Vercel.
 
+### Vista previa de los enlaces
+`middleware.ts`, en la raíz, corre en Vercel antes de servir `/`. A los robots de WhatsApp,
+Telegram, Facebook y similares les contesta un HTML mínimo con etiquetas Open Graph (foto,
+título, fecha y lugar del evento); a las personas las deja pasar.
+
+- **No corre con `npm run dev`**: solo existe en Vercel. Se prueba en producción con
+  `curl -A "WhatsApp/2.23" "https://perrosos.vercel.app/?evento=<id>"`.
+- **Cualquier fallo deja pasar la petición o da la vista genérica.** Está delante de la
+  página principal, así que un error sin atrapar tiraría la app entera.
+- **No importa nada de `src/`**: se compila fuera de Vite, sin `import.meta.env`. Por eso
+  repite el formato de fecha y hora de `lib/format.ts`. Lee las mismas `VITE_*` con
+  `process.env`.
+- **La foto pasa por el optimizador de Vercel** (`/_vercel/image`), porque WhatsApp
+  descarta en silencio las muy pesadas y las nuestras llegan a 2 MB. El dominio permitido
+  está en `vercel.json`: si cambia el proyecto de Supabase, hay que cambiarlo ahí.
+- **WhatsApp guarda la vista previa** de un enlace ya compartido: tras editar un evento
+  puede seguir saliendo la anterior.
+
 ### Con y sin cuenta
 **El calendario se ve sin cuenta**; no hay muro de login. Un visitante ve eventos,
 detalle, rutas, cartel y plan. `AuthScreen` solo aparece al hacer algo que la necesita:
@@ -104,6 +122,8 @@ src/
     SharePoster.tsx     vista previa del cartel + compartir / descargar
     ProfileScreen.tsx   perfil y cerrar sesión
 img/                    trazado viejo del logo; nada lo usa
+middleware.ts           vista previa de enlaces, corre en Vercel (ver abajo)
+vercel.json             solo la configuración del optimizador de imágenes
 supabase/*.sql          migración inicial + parches sueltos (ver abajo)
 supabase/functions/     Edge Functions (resolve-maps-link)
 tools/logo/             genera el logo y los iconos (ver su README)
@@ -527,9 +547,9 @@ Revisado contra el código el 2026-12-28.
     leaflet-rotate. La última es la delicada, porque parchea Leaflet globalmente.
 
 ## Despliegue
-**Vercel está conectado al repo desde su panel**, no por archivos: no hay
-`vercel.json` ni workflow en `.github/`, así que buscar la configuración en el
-repo no da nada. Un push a `main` despliega solo. Las migraciones **no** van
+**Vercel está conectado al repo desde su panel**: no hay workflow en `.github/`, y
+`vercel.json` solo configura imágenes. Producción es `https://perrosos.vercel.app`.
+Un push a `main` despliega solo. Las migraciones **no** van
 incluidas: el `.sql` se corre a mano en el SQL Editor y tiene que ir antes del
 push cuando el código nuevo depende de columnas nuevas.
 
@@ -545,9 +565,7 @@ de Google Maps siguen funcionando y los cortos muestran el mensaje de error de
 siempre.
 
 ## Pendientes de producto
-1. **Vista previa del enlace en WhatsApp.** `index.html` no tiene etiquetas Open Graph, y
-   aunque las tuviera serían las mismas para todos los eventos: que salga la foto y el
-   título de cada uno necesita una función en Vercel que las genere.
+1. **QR en el cartel** con el enlace del evento.
 2. Editar el nombre desde el perfil y recuperación de contraseña — ninguno existe.
 
 ## Contexto del autor

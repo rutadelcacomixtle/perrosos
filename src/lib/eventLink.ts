@@ -1,9 +1,8 @@
 // Enlace propio de cada evento: `/?evento=<id>`.
 //
-// Va en la query y no en el hash ni en la ruta: el hash nunca llega al servidor
-// (cerraria la puerta a una vista previa por evento en WhatsApp) y una ruta
-// `/evento/<id>` necesitaria un rewrite en Vercel, que hoy no tiene configuracion
-// en el repo.
+// Va en la query y no en el hash ni en la ruta: el hash nunca llega al servidor,
+// que lo necesita para armar la vista previa (ver middleware.ts), y una ruta
+// `/evento/<id>` obligaria a agregar un rewrite.
 const PARAM = "evento";
 
 function pageUrl(eventId: string | null): URL {
